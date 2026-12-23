@@ -584,7 +584,7 @@ static void rza1h_init(MachineState *machine)
 
 static void rza1h_machine_init(MachineClass *mc)
 {
-    mc->desc = "IC-7300 / Renesas RZ/A1H (research, incomplete)";
+    mc->desc = "Renesas RZ/A1H, Icom IC-705 main board (B-ICAT emulator)";
     mc->init = rza1h_init;
     mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-a9");
     mc->max_cpus = 1;
