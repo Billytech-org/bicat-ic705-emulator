@@ -1,0 +1,251 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IC-705 Emulator</title>
+<style>
+  /* Hellbilly IC-705 emulator faceplate: our own CSS artwork in the IC-705's layout (no Icom logo or photos).
+     Faceplate 1414 x 590 px = the real front (~200 x 83 mm) at the screen's 1.4x scale (672 x 381 display). */
+  :root { --label: #e6e8eb; --muted: #8b939c; --accent: #e0a531; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #0a0b0c; color: var(--label); font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
+    user-select: none; -webkit-user-select: none; }
+  body { display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 10px; min-width: 1460px; }
+  #fp { position: relative; width: 1414px; height: 590px; border-radius: 34px;
+    background: radial-gradient(120% 90% at 30% 0%, #34373b 0%, #232528 45%, #18191b 100%);
+    box-shadow: 0 0 0 2px #050506, inset 0 2px 0 #4a4e54, inset 0 -3px 6px #000c, 0 24px 60px #000c; }
+  #fp::before { content: ""; position: absolute; inset: 10px; border-radius: 26px; pointer-events: none;
+    box-shadow: inset 0 0 0 1px #0007, inset 0 0 0 2px #ffffff0a; }
+  #fp > * { position: absolute; }
+  .brand { left: 196px; top: 14px; font-size: 11px; letter-spacing: .32em; color: #9aa1a9; }
+  .brand b { color: #d8dbe0; font-weight: 700; }
+  .model { left: 760px; top: 14px; font-size: 11px; letter-spacing: .2em; color: #8b939c; }
+  .status { right: 40px; bottom: 14px; font-size: 10px; color: var(--muted); }
+  .status b { color: var(--accent); font-weight: 600; }
+  .bezel { left: 186px; top: 38px; width: 704px; height: 456px; border-radius: 16px; padding: 14px 16px 22px;
+    background: linear-gradient(180deg, #0c0d0e, #050506); box-shadow: inset 0 0 0 2px #000, 0 0 0 1px #3a3e44, 0 1px 0 #4a4e54; }
+  #screen { width: 672px; height: 381px; background: #000; overflow: hidden; cursor: crosshair; display: flex;
+    border-radius: 3px; box-shadow: 0 0 0 1px #000; }
+  #screen > div { flex: 1; }  #screen canvas { cursor: crosshair !important; }
+  .grille { left: 1080px; top: 40px; width: 300px; height: 230px; border-radius: 10px;
+    background: repeating-linear-gradient(180deg, #0b0c0d 0 9px, #2a2d31 9px 13px);
+    box-shadow: inset 0 0 0 1px #000, 0 1px 0 #44484e; }
+  /* keys */
+  button.k { position: absolute; border: 0; border-radius: 8px; color: var(--label); font: 600 11px "Segoe UI", sans-serif;
+    letter-spacing: .03em; cursor: pointer; padding: 0 6px;
+    background: linear-gradient(180deg, #3e4248, #2c2f34 60%, #24272b); box-shadow: 0 0 0 1px #0a0b0c, inset 0 1px 0 #5a5f66, 0 2px 3px #0009; }
+  button.k.down { background: linear-gradient(180deg, #1b1d20, #24272b); box-shadow: 0 0 0 1px #0a0b0c, inset 0 2px 4px #000c; transform: translateY(1px); }
+  button.k.wide { width: 124px; height: 40px; }
+  button.k.col { width: 150px; height: 42px; }
+  button.k.small { width: 104px; height: 38px; font-size: 10px; }
+  button.k.power::before { content: ""; position: absolute; left: 8px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px;
+    border-radius: 50%; background: #ff3b30; box-shadow: 0 0 6px #ff3b30; }
+  .q { color: var(--accent); margin-left: 3px; }
+  /* knobs: knurled outer ring, smooth cap, pointer line; --a = rotation */
+  .knobwrap { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .knobwrap span { font-size: 10px; color: #aeb4bb; letter-spacing: .08em; }
+  .knob { border-radius: 50%; cursor: grab; touch-action: none; transform: rotate(var(--a, 0deg));
+    background: repeating-conic-gradient(#15171a 0 4deg, #3a3e44 4deg 8deg);
+    box-shadow: 0 0 0 2px #050506, 0 6px 10px #000b, inset 0 0 0 3px #0008; position: relative; }
+  .knob::before { content: ""; position: absolute; inset: 18%; border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #4b5057, #25282c 70%); box-shadow: 0 0 0 1px #000, inset 0 1px 0 #6a6f76; }
+  .knob::after { content: ""; position: absolute; left: 50%; top: 20%; width: 3px; height: 16%; margin-left: -1.5px;
+    border-radius: 2px; background: #e6e8eb; }
+  .knobwrap.big .knob { width: 120px; height: 120px; }
+  .knobwrap.mid .knob { width: 92px; height: 92px; }
+  /* main dial: knurled rubber ring, aluminium-look centre, finger dimple */
+  .dialwrap { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .dialwrap span { display: none; }
+  .dial { width: 270px; height: 270px; border-radius: 50%; cursor: grab; touch-action: none; position: relative;
+    transform: rotate(var(--a, 0deg));
+    background: repeating-conic-gradient(#0e0f11 0 2deg, #26292d 2deg 4deg);
+    box-shadow: 0 0 0 3px #040405, 0 10px 18px #000c; }
+  .dial::before { content: ""; position: absolute; inset: 12%; border-radius: 50%;
+    background: conic-gradient(from 30deg, #5d6268, #2c2f33, #6a6f75, #2c2f33, #5d6268);
+    box-shadow: 0 0 0 2px #0a0b0c, inset 0 2px 3px #ffffff22, inset 0 -3px 6px #0008; }
+  .dial::after { content: ""; position: absolute; width: 40px; height: 40px; border-radius: 50%; left: 62%; top: 22%;
+    background: radial-gradient(circle at 60% 65%, #4a4e54, #1b1d20 70%); box-shadow: inset 0 3px 6px #000c, 0 1px 0 #ffffff22; }
+  /* below the faceplate */
+  .acc { display: flex; gap: 6px; align-items: center; }
+  .acc .t { font-size: 10px; color: var(--muted); margin-right: 4px; }
+  .acc button.k { position: relative; height: 26px; font-size: 10px; padding: 0 9px; }
+  .bench { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  .bench input { width: 160px; accent-color: var(--accent); }
+  .help { font-size: 11px; color: #6c747c; }
+</style>
+</head>
+<body>
+<div id="fp">
+  <div class="brand"><b>HELLBILLY</b> &nbsp;TRANSCEIVER EMULATOR</div>
+  <div class="model">HF/VHF/UHF ALL MODE · IC-705 FIRMWARE E140</div>
+  <div class="bezel"><div id="screen"></div></div>
+  <div class="grille"></div>
+  <div class="status" id="status">connecting…</div>
+</div>
+<div class="acc" id="acc"></div>
+<div class="bench">S-meter signal <input id="sm" type="range" min="0" max="1023" value="300"> <span id="smv">300</span></div>
+<div class="help">Screen: click = touch · wheel = main dial. Knobs: wheel or drag to turn, click to push. Keys: press = down, release = up.
+Keys marked <span style="color:var(--accent)">?</span> are unverified (aux ladder keys).</div>
+<script type="module">
+import RFB from "./novnc/core/rfb.js";
+
+// ---- emulator command channel -------------------------------------------------------------
+const send = (cmd) => fetch("/cmd", { method: "POST", body: cmd }).catch(() => {});
+
+// ---- key map ------------------------------------------------------------------------------
+// sub: sub-CPU front switch bit (FC 33 rows 0/1).  adc: resistor-ladder key [channel, level].
+// Verified by pressing each one in the emulator (journal front_keys_map2, keys_unknown_and_ladders,
+// 2026-11-24 long-press tests): CALL/DR hold = DR repeater search, SPEECH/LOCK hold = dial lock,
+// MPAD hold = memo write, EXIT backs out of SET, XFC hold shows the split TX frequency (VFO B);
+// AUTO TUNE by elimination. "guess" = aux keys only.
+const K = {
+  "TWIN PBT":   { sub: 0 },  "MULTI":     { sub: 1 },  "RIT/ΔTX":   { sub: 2 },  "MENU":     { sub: 3 },
+  "AF/RF-SQL":  { sub: 4 },  "VOX/BK-IN": { sub: 6 },  "FUNCTION":  { sub: 7 },  "M.SCOPE":  { sub: 8 },
+  "QUICK":      { sub: 9 },  "SCAN":      { sub: 13 },
+  "CALL/DR":    { sub: 5 },  "EXIT":      { sub: 10 }, "SPEECH/LOCK": { sub: 11 }, "MPAD": { sub: 14 },
+  "XFC":        { sub: 15 }, "AUTO TUNE": { sub: 12 },
+  "UP":         { adc: [6, 350] }, "DN": { adc: [6, 550] }, "V/M": { adc: [6, 64] },
+  "aux 1": { adc: [6, 190], guess: true },
+  "aux 2": { adc: [4, 460], guess: true }, "aux 3": { adc: [4, 615], guess: true },
+  "aux 4": { adc: [4, 735], guess: true }, "aux 5": { adc: [4, 845], guess: true },
+  "aux 6": { adc: [5, 460], guess: true }, "aux 7": { adc: [5, 615], guess: true },
+  "aux 8": { adc: [5, 735], guess: true }, "aux 9": { adc: [5, 845], guess: true },
+};
+
+let mask = 0;
+function press(name, down) {
+  const k = K[name];
+  if (!k) return;
+  if (k.sub !== undefined) {
+    mask = down ? (mask | (1 << k.sub)) : (mask & ~(1 << k.sub));
+    send(`keys ${mask}`);
+  } else if (k.adc) {
+    send(`adc ${k.adc[0]} ${down ? k.adc[1] : 1023}`);
+  }
+}
+
+function keyButton(name, cls = "") {
+  const b = document.createElement("button");
+  b.className = "k " + cls;
+  b.textContent = name;
+  if (K[name] && K[name].guess) { const q = document.createElement("span"); q.className = "q"; q.textContent = "?"; b.append(q); }
+  let isDown = false;
+  const down = (e) => { e.preventDefault(); if (isDown) return; isDown = true; b.classList.add("down"); press(name, true); };
+  const up = () => { if (!isDown) return; isDown = false; b.classList.remove("down"); press(name, false); };
+  b.addEventListener("pointerdown", (e) => { b.setPointerCapture(e.pointerId); down(e); });
+  b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up); b.addEventListener("lostpointercapture", up);
+  return b;
+}
+
+// POWER: P3_9 (pressed = 1). Hold ~1 s to switch on/off, like the real key.
+function powerButton() {
+  const b = document.createElement("button");
+  b.className = "k power"; b.textContent = "POWER";
+  const set = (v) => send(`pin 3.9=${v}`);
+  b.addEventListener("pointerdown", (e) => { b.setPointerCapture(e.pointerId); b.classList.add("down"); set(1); });
+  const up = () => { if (!b.classList.contains("down")) return; b.classList.remove("down"); set(0); };
+  b.addEventListener("pointerup", up); b.addEventListener("lostpointercapture", up);
+  return b;
+}
+
+// ---- knobs and dial -----------------------------------------------------------------------
+// enc: quadrature encoder 0..2 (P8). push: front switch of that knob.
+function knob(label, enc, pushName) {
+  const w = document.createElement("div"); w.className = "knobwrap";
+  const k = document.createElement("div"); k.className = "knob"; k.title = `${label}: wheel/drag to turn, click to push`;
+  const s = document.createElement("span"); s.textContent = label;
+  w.append(k, s);
+  let angle = 0, pend = 0, timer = null;
+  const turn = (n) => {
+    angle += n * 15; k.style.setProperty("--a", angle + "deg");
+    pend += n;
+    if (!timer) timer = setTimeout(() => { if (pend) send(`enc ${enc} ${pend}`); pend = 0; timer = null; }, 60);
+  };
+  k.addEventListener("wheel", (e) => { e.preventDefault(); turn(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  let startY = null, acc = 0, moved = false;
+  k.addEventListener("pointerdown", (e) => { k.setPointerCapture(e.pointerId); startY = e.clientY; acc = 0; moved = false; });
+  k.addEventListener("pointermove", (e) => {
+    if (startY === null) return;
+    acc += startY - e.clientY; startY = e.clientY;
+    while (Math.abs(acc) >= 12) { const d = Math.sign(acc); turn(d); acc -= d * 12; moved = true; }
+  });
+  k.addEventListener("pointerup", () => {
+    if (!moved && pushName) { press(pushName, true); setTimeout(() => press(pushName, false), 180); }
+    startY = null;
+  });
+  return w;
+}
+
+function mainDial() {
+  const w = document.createElement("div"); w.className = "dialwrap";
+  const d = document.createElement("div"); d.className = "dial"; d.title = "MAIN DIAL: wheel or drag around";
+  const s = document.createElement("span"); s.style.cssText = "font-size:10px;color:var(--muted)"; s.textContent = "MAIN DIAL";
+  w.append(d, s);
+  let angle = 0, pend = 0, timer = null;
+  const turn = (counts) => {          // 4 counts = 1 detent (one tuning step)
+    angle += counts * 1.5; d.style.setProperty("--a", angle + "deg");
+    pend += counts;
+    if (!timer) timer = setTimeout(() => { if (pend) send(`dialrel ${pend}`); pend = 0; timer = null; }, 50);
+  };
+  d.addEventListener("wheel", (e) => { e.preventDefault(); turn(e.deltaY < 0 ? 4 : -4); }, { passive: false });
+  let last = null, acc = 0;
+  const ang = (e) => { const r = d.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI; };
+  d.addEventListener("pointerdown", (e) => { d.setPointerCapture(e.pointerId); last = ang(e); acc = 0; });
+  d.addEventListener("pointermove", (e) => {
+    if (last === null) return;
+    let a = ang(e), da = a - last; if (da > 180) da -= 360; if (da < -180) da += 360; last = a;
+    acc += da;
+    while (Math.abs(acc) >= 3) { const s1 = Math.sign(acc); turn(s1); acc -= s1 * 3; }   // 1 count per 3°
+  });
+  d.addEventListener("pointerup", () => { last = null; });
+  return w;
+}
+
+// ---- layout: IC-705-style faceplate (positions from the service-manual front view; see docs/GRAPHICS_PLAN.md) ----
+const fp = document.getElementById("fp");
+const place = (el, x, y, cls) => { el.style.left = x + "px"; el.style.top = y + "px"; if (cls) el.classList.add(cls); fp.append(el); return el; };
+// left column (owner's layout 2026-11-25): TWIN PBT (top) and AF / RF-SQL (bottom), key cluster between them
+place(knob("TWIN PBT", 0, "TWIN PBT"), 26, 54, "big");
+place(knob("AF / RF-SQL", 1, "AF/RF-SQL"), 26, 380, "big");
+place(powerButton(), 40, 214, "small");
+place(keyButton("CALL/DR"), 40, 262, "small");
+place(keyButton("VOX/BK-IN"), 40, 310, "small");
+// below the screen: MENU FUNCTION M.SCOPE QUICK EXIT
+["MENU", "FUNCTION", "M.SCOPE", "QUICK", "EXIT"].forEach((n, i) => place(keyButton(n), 196 + i * 136, 512, "wide"));
+// right of the screen: MULTI, then RIT, XFC, MPAD, SCAN beneath it; AUTO TUNE and SPEECH/LOCK at the bottom
+place(knob("MULTI", 2, "MULTI"), 914, 40, "mid");
+["RIT/ΔTX", "XFC", "MPAD", "SCAN"].forEach((n, i) => place(keyButton(n), 912, 156 + i * 52, "col"));
+place(keyButton("AUTO TUNE"), 912, 470, "col");
+place(keyButton("SPEECH/LOCK"), 912, 522, "col");
+place(mainDial(), 1080, 300, "main");
+// mic / ACC keys and bench controls live below the faceplate
+const acc = document.getElementById("acc");
+const t = document.createElement("span"); t.className = "t"; t.textContent = "MIC / ACC";
+acc.append(t, keyButton("UP"), keyButton("DN"), keyButton("V/M"));
+for (let i = 1; i <= 9; i++) acc.append(keyButton(`aux ${i}`));
+// ---- live screen (noVNC). Clicks become touches (ADS7843 model), wheel turns the main dial. --
+const rfb = new RFB(document.getElementById("screen"), `ws://${location.hostname}:5700/`, { shared: true });
+rfb.scaleViewport = true; rfb.resizeSession = false; rfb.focusOnClick = false; rfb.showDotCursor = false;
+const st = document.getElementById("status");
+let vncUp = false;
+rfb.addEventListener("connect", () => { vncUp = true; });
+rfb.addEventListener("disconnect", () => { vncUp = false; st.innerHTML = "screen disconnected — reload when the emulator is up"; });
+
+// ---- bench controls ----------------------------------------------------------------------
+const sm = document.getElementById("sm"), smv = document.getElementById("smv");
+let smT = null;
+sm.addEventListener("input", () => { smv.textContent = sm.value; clearTimeout(smT); smT = setTimeout(() => send(`smeter ${sm.value}`), 80); });
+
+// ---- status ------------------------------------------------------------------------------
+async function poll() {
+  try {
+    const r = await (await fetch("/status")).json();
+    const booted = r.booted;
+    st.innerHTML = !r.running ? "emulator <b>stopped</b>" : booted ? `emulator <b>running</b>${vncUp ? "" : " · screen connecting"}` : "emulator <b>booting</b> (≈3 min)";
+  } catch { st.textContent = "panel server not reachable"; }
+}
+poll(); setInterval(poll, 3000);
+</script>
+</body>
+</html>

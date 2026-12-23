@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+# QEMU checkout and build (qemu-machine/setup.sh)
+qemu-machine/qemu-src/
+__pycache__/
+*.pyc
+# Anything made from Icom's firmware stays on your computer: update files, flash images, EEPROM blocks, cards
+*.dat
+*.bin
+*.img
+/ee/
+live_cmd.txt
