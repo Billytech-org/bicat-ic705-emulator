@@ -298,9 +298,11 @@ class Radio:
     def _ctl_done(self, limit):
         t = time.time()
         while time.time() - t < limit:
-            if re.search(r"ctsq=0", self.hmp("qom-get /machine/usb0 host")):
+            st = self.hmp("qom-get /machine/usb0 host")
+            if re.search(r"ctsq=0", st):
                 return True
             time.sleep(0.3)
+        log(f"USB: control transfer not finished after {limit} s (vt {self.vt:.1f} s): {st.strip()[:160]}")
         return False
 
     def _power_on(self, proc):
@@ -321,6 +323,7 @@ class Radio:
             else:
                 return
             self.step = "USB link"
+            log(f"USB: the firmware's USB driver is up after {time.time() - self.t0:.0f} s")
             for n in range(3):
                 if self.proc is not proc:
                     return
