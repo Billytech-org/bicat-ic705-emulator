@@ -47,7 +47,7 @@ sys.path.insert(0, str(ROOT / "host" / "tools"))
 import ic705_flash  # noqa: E402
 
 WINDOWS = sys.platform == "win32"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 # QEMU -icount shift: guest time per instruction is 2**shift ns. With 1 (500 MIPS, faster than the radio's
 # 400 MHz Cortex-A9) the firmware's timed waits cost twice the host work they cost with 2 (250 MIPS), so 2 reaches
 # the first screen in about half the time (measured 151 s against 300-310 s). 3 is too slow: the firmware no
