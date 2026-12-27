@@ -453,7 +453,7 @@ int rom_add_file_fixed(const char *file, hwaddr addr, int index)
 void shim_rom_reset(void)
 {
     for (Rom *r = roms; r; r = r->next)
-        address_space_write(&address_space_memory, r->addr, MEMTXATTRS_UNSPECIFIED, r->data, r->len);
+        address_space_write_rom(&address_space_memory, r->addr, MEMTXATTRS_UNSPECIFIED, r->data, r->len);
 }
 
 /* ---------------------------------------------------------------- CPU */

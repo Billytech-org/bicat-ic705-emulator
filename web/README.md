@@ -60,9 +60,22 @@ no NEON. SRS/RFE run once per interrupt (0.85 M in boot).
   them NOP delay loops), and on the main screen 476 M instructions in 12.0 emulated s = ~40 M/s (no NOP loops there).
   At 34 M/s: first main screen ~60 s after power-on, main screen ~0.85x real time, before a decode cache.
 
+## Native lite runner (`lite/`, iteration 11)
+
+    make -C web/lite && web/lite/ic705-lite FLASH.bin -t 22 -o lcd.ppm
+    IC705_CHECK=rec.bin web/lite/ic705-lite FLASH.bin -t 1.3     # compare with a QEMU recording (tests/replay)
+
+All 25 machine sources, unchanged, on `core/` + `shim/` (own GIC and AT24C). It powers the radio on as the panel
+does (POWER key, then USB enumeration and CI-V 18 01 through `/machine/usb0 host`, paced on emulated time).
+Measured: identical to QEMU, instruction by instruction and I/O load by I/O load, for the first 64.8 M instructions,
+up to the first interrupt QEMU delivers at a different instruction (TB-boundary timing, expected); USB driver up at
+2.2 s emulated, power-on confirmed at 5.7 s emulated; 22 s emulated in 81 s wall (54 MIPS native, 4.4 s idle).
+**Open:** the LCD stays black (VDC5 planes not programmed by 22 s; QEMU draws the main screen at ~17 s): the lite
+boot goes another way after the power-on. Next: an interrupt-tolerant comparison against QEMU past the first IRQ.
+
 ## Shim status
 
-`gcc -fsyntax-only -DTHD7X_LITE -Ishim/include -I../qemu-machine/src` on the 25 machine sources: 20 compile; open:
-`riic.c` (needs an AT24C EEPROM model), `sdhi.c` (SDBusClass.set_inserted), `usb_rza1.c` (a debug line reads the
-CPU's LR through `target/arm/cpu.h`), `scif.c`'s pointer input, and `rz_a1h.c` (the QEMU machine itself; the web
-engine gets its own small machine file and its own GIC-390).
+All 25 machine sources compile and link against the shim (`lite/`), including `rz_a1h.c` itself: the shim answers
+`hw/intc/arm_gic.h` with our own GIC model (`shim_gic.c`, behaviour of QEMU's uniprocessor revision-1 `arm_gic`) and
+`hw/nvram/eeprom_at24c.h` with our own AT24C model (`shim_at24c.c`; the four 64 KiB settings blocks are exported with
+`shim_at24c_mem()` for the page's settings). Bottom halves run as zero-delay virtual-clock timers.
