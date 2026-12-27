@@ -422,9 +422,9 @@ class Radio:
                         self.frame = (w, h, rgb)
                         self.frame_cond.notify_all()
                     lit = sum(1 for i in range(0, len(rgb), 3 * 17) if rgb[i] | rgb[i + 1] | rgb[i + 2] > 40)
-                    if self.phase == "booting" and lit > 1500 and self.lit_since is None:
+                    if self.phase == "booting" and lit > 500 and self.lit_since is None:   # main screen: ~840 of 7,680
                         self.lit_since = time.time()
-                if self.phase == "booting" and self.lit_since and time.time() - self.lit_since > 20:
+                if self.phase == "booting" and self.lit_since and time.time() - self.lit_since > 10:
                     self.phase = "on"
             except (OSError, ValueError, IndexError):
                 pass

@@ -7,7 +7,7 @@
 Starts panel.py on a free port with a fresh data folder in OUTDIR, then in the page: the import refuses a file that
 is not an IC-705 update file, imports FIRMWARE.dat, the radio starts, screen frames arrive, all eight themes load
 (the drawing's colours change, its ids are prefixed), keys, knobs, dial and touch reach the radio without an error.
-With --boot SECS it also waits up to SECS for the first lit screen and checks that MENU changes it. Screenshots go to
+With --boot SECS it also waits up to SECS for the main screen (more than 500 of 7,680 sampled pixels lit) and checks that MENU changes it. Screenshots go to
 OUTDIR only (they show Icom's screen: keep them out of the repository). Exit 0 = all checks passed.
 """
 import argparse
@@ -130,7 +130,7 @@ def main():
             if a.boot:
                 lit = pg.wait_for_function("""() => { const c = document.getElementById('lcd'), d = c.getContext('2d')
                     .getImageData(0, 0, c.width, c.height).data; let n = 0;
-                    for (let i = 0; i < d.length; i += 4 * 17) if (d[i] + d[i + 1] + d[i + 2] > 120) n++; return n > 1500 ? n : 0; }""",
+                    for (let i = 0; i < d.length; i += 4 * 17) if (d[i] + d[i + 1] + d[i + 2] > 120) n++; return n > 500 ? n : 0; }""",
                     timeout=a.boot * 1000, polling=2000)
                 tb = time.time() - t1
                 check(True, f"lit screen {tb:.0f} s after the import ({lit.json_value()} samples)")
