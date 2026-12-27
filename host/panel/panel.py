@@ -223,7 +223,7 @@ class Radio:
         self.lock = threading.RLock()
         self.mask, self.frame, self.seq, self.t0, self.lit_since = 0, None, 0, 0.0, None
         self.frame_cond = threading.Condition()
-        self.error, self.step, self.speed = "", "", None
+        self.error, self.step, self.speed, self.vt = "", "", None, 0.0
 
     def images(self):
         d = self.data / "images"
@@ -278,7 +278,7 @@ class Radio:
                     time.sleep(0.05)
                 self.mon = Monitor(sock)
             self.image, self.phase, self.t0, self.mask, self.lit_since, self.error = image, "booting", time.time(), 0, None, ""
-            self.speed = None
+            self.speed, self.vt = None, 0.0
             self.step = "power key"
             self.hmp("qom-set /machine/gpio pin 3.9=1")         # hold POWER 2 s, as on the radio
             threading.Thread(target=self._power_on, args=(self.proc,), daemon=True).start()
@@ -408,6 +408,7 @@ class Radio:
                 if last_vt is None or t - last_vt[1] >= 5:        # speed = virtual time / wall time, over 5 s
                     v = self.hmp("qom-get /machine/mtu2 vt-ns").strip()
                     if v.isdigit():
+                        self.vt = int(v) / 1e9
                         if last_vt:
                             self.speed = round((int(v) - last_vt[0]) / 1e9 / (t - last_vt[1]), 3)
                         last_vt = (int(v), t)
@@ -438,7 +439,7 @@ class Radio:
         return {"phase": self.phase if self.running() or self.phase == "off" else "off", "image": self.image,
                 "images": self.images(), "seq": self.seq, "error": self.error, "version": VERSION,
                 "platform": sys.platform, "radio": "ic705", "step": self.step if self.running() else "", "elapsed": round(time.time() - self.t0, 1) if self.running() else 0,
-                "speed": speed}
+                "speed": speed, "vt": round(self.vt, 1) if self.running() else 0}
 
 
 # ------------------------------------------------------------------ presence (--idle-exit)

@@ -71,7 +71,7 @@ def main():
             pg = b.new_page(viewport={"width": 1500, "height": 900})
             errors = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.on("console", lambda m: m.type == "error" and errors.append(m.text))
+            pg.on("console", lambda m: m.type == "error" and "status of 400" not in m.text and errors.append(m.text))   # 400 = the refusal
             pg.goto(base + "/")
             pg.wait_for_selector(".skin[data-art=loaded]", timeout=15000)
             check(pg.is_visible("#import"), "the import page opens when there is no image")
@@ -136,13 +136,16 @@ def main():
                 check(True, f"lit screen {tb:.0f} s after the import ({lit.json_value()} samples)")
                 pg.wait_for_timeout(30000)                     # let the main screen finish drawing
                 pg.screenshot(path=str(out / "panel-on.png"))
-                s0 = int(pg.evaluate("document.getElementById('lcd').dataset.seq"))
+                pg.evaluate("window._before = (() => { const c = document.getElementById('lcd'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.slice(); })()")
                 pg.locator('.key[data-key="MENU"]').dispatch_event("pointerdown")
-                pg.wait_for_timeout(300)
+                pg.wait_for_timeout(500)
                 pg.locator('.key[data-key="MENU"]').dispatch_event("pointerup")
-                try:
-                    pg.wait_for_function(f"() => +document.getElementById('lcd').dataset.seq > {s0}", timeout=120000)
-                    check(True, "MENU changes the screen")
+                try:                                           # the MENU screen: thousands of pixels change
+                    n = pg.wait_for_function("""() => { const c = document.getElementById('lcd'), d = c.getContext('2d')
+                        .getImageData(0, 0, c.width, c.height).data, a = window._before; let n = 0;
+                        for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - a[i]) + Math.abs(d[i + 1] - a[i + 1]) > 60) n++;
+                        return n > 5000 ? n : 0; }""", timeout=180000, polling=2000).json_value()
+                    check(True, f"MENU changes the screen ({n} pixels)")
                 except Exception:
                     check(False, "MENU changes the screen")
                 pg.wait_for_timeout(5000)

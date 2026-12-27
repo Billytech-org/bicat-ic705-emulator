@@ -71,6 +71,9 @@
     fit();
   }
 
+  // pointer capture keeps a drag on its control; a synthetic event (tests, assistive tools) has no pointer to capture
+  const capture = (el, e) => { try { el.setPointerCapture(e.pointerId); } catch (x) { /* nothing to capture */ } };
+
   // ------------------------------------------------------------- keys
   const held = new Map(), MIN_HOLD = 120;
   function press(key) {
@@ -89,7 +92,7 @@
   function bindKeys() {
     document.querySelectorAll(".key").forEach((b) => {
       const k = b.dataset.key;
-      b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); press(k); });
+      b.addEventListener("pointerdown", (e) => { e.preventDefault(); press(k); capture(b, e); });
       const up = () => release(k);
       b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up); b.addEventListener("lostpointercapture", up);
       b.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); press(k); } });
@@ -116,7 +119,7 @@
       t.addEventListener("wheel", (e) => { e.preventDefault(); turn((e.deltaY < 0 ? 1 : -1) * (dial ? 4 : 1)); }, { passive: false });
       let last = null, acc = 0, moved = false;
       const ang = (e) => { const r = t.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI; };
-      t.addEventListener("pointerdown", (e) => { t.setPointerCapture(e.pointerId); t.classList.add("held"); last = dial ? ang(e) : e.clientY; acc = 0; moved = false; });
+      t.addEventListener("pointerdown", (e) => { capture(t, e); t.classList.add("held"); last = dial ? ang(e) : e.clientY; acc = 0; moved = false; });
       t.addEventListener("pointermove", (e) => {
         if (last === null) return;
         if (dial) {
@@ -150,7 +153,7 @@
   };
   lcd.addEventListener("pointerdown", (e) => {
     if (state.phase === "off") return;
-    e.preventDefault(); lcd.setPointerCapture(e.pointerId); touching = true; post("/api/touch", pos(e));
+    e.preventDefault(); touching = true; post("/api/touch", pos(e)); capture(lcd, e);
   });
   lcd.addEventListener("pointermove", (e) => {
     if (!touching || performance.now() - lastTouch < 60) return;
@@ -163,7 +166,7 @@
   for (const k of ["UP", "DN", "V/M"]) {
     const b = document.createElement("button");
     b.className = "tool key-mic"; b.textContent = k; b.dataset.key = k;
-    b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); press(k); b.classList.add("on"); });
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); press(k); b.classList.add("on"); capture(b, e); });
     const up = () => { release(k); b.classList.remove("on"); };
     b.addEventListener("pointerup", up); b.addEventListener("lostpointercapture", up);
     $("acc").append(b);
