@@ -70,8 +70,34 @@ does (POWER key, then USB enumeration and CI-V 18 01 through `/machine/usb0 host
 Measured: identical to QEMU, instruction by instruction and I/O load by I/O load, for the first 64.8 M instructions,
 up to the first interrupt QEMU delivers at a different instruction (TB-boundary timing, expected); USB driver up at
 2.2 s emulated, power-on confirmed at 5.7 s emulated; 22 s emulated in 81 s wall (54 MIPS native, 4.4 s idle).
-**Open:** the LCD stays black (VDC5 planes not programmed by 22 s; QEMU draws the main screen at ~17 s): the lite
-boot goes another way after the power-on. Next: an interrupt-tolerant comparison against QEMU past the first IRQ.
+**Fixed (iteration 12):** the black LCD was our interpreter's UNDEFINED-instruction return address in Thumb state:
+LR_und must be the instruction's address + 2 for 32-bit Thumb instructions too (ARMv7 pseudocode, QEMU). The
+firmware's lazy-VFP handler resumes at LR-2; the first Thumb-state VFP instruction (13 s emulated) resumed mid-instruction
+and the boot hung. Now the lite machine draws the main screen like QEMU (~18 s emulated).
+
+Debug aids: `IC705_PCHIST=SECONDS` (guest PC samples every 997 instructions from then on), `IC705_RAMDUMP=FILE` (the
+first 4 MiB of on-chip RAM at the end, for disassembly; it holds Icom code: keep it local), `IC705_VDC=1`.
+
+## Web engine (`engine/`, `importer/`, iteration 12)
+
+    python3 web/engine/build.py          # zig 0.13.0: dist/ic705-worker.js (worker + wasm inline), dist/ic705-test.html
+    python3 web/tests/page/page_test.py 705E140.dat OUT     # Chromium, file://: import, boot, keys, dial, save
+
+* `lite/engine.c`: the wasm reactor (exports `e_load(image, size, settings, settings_len, power)`, `e_run(us)`,
+  `e_lcd*`, `e_qom_set/get`, `e_settings*`, `e_power_state`, `e_log`). Power-on as the panel (`lite/power_on.h`, shared
+  with the native runner). Settings = the four 64 KiB settings EEPROM blocks, 256 KiB in a row.
+* `engine/worker.js`: the page/engine contract of the billytech emulators: in `load` (64 MiB image + optional settings),
+  `key` (panel names: MENU, EXIT, FUNCTION, QUICK, MULTI, AUTO TUNE, M.SCOPE, V/M, UP, DN, XFC, POWER, ...),
+  `encoder` (no `enc`: main dial detents; `enc` 0/1/2: TWIN PBT, AF/RF-SQL, MULTI knobs), `dial` (counts), `touch`
+  ({x, y} in 480 x 272 or {up}), `power`, `pause`, `resume`, `save`, `speed`; out `ready`, `frame` (rgb 480 x 272),
+  `stat` (speed, vtime, idle, power 1 = CI-V answered, dirty), `saved`, `log`, `error`. No sound yet: `volume`, `ptt`,
+  `rx`, `mic` are accepted and ignored.
+* `importer/ic705_import.js` (MIT): Icom's update file -> the same 64 MiB image as `host/tools/ic705_flash.py`
+  (byte-identical, checked), own MD5; clear refusal texts (too short, wrong header, checksum, not ARM code).
+* Measured (Chromium 156 on this busy shared host, file://, stock E140, factory EEPROM): engine ready 1.1 s after the
+  file is chosen, power-on confirmed 45-49 s, main screen 80-85 s after the file is chosen (18 s emulated), then
+  0.31-0.39x real time on the main screen (the firmware runs ~50 M instructions per emulated second there; the
+  interpreter is ~90 % of the time). MENU, EXIT, the main dial work; no network requests.
 
 ## Shim status
 

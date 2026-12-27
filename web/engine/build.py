@@ -11,7 +11,8 @@ OUT = HERE / 'dist'
 OBJ = OUT / 'obj'
 CC = [sys.executable, '-m', 'ziglang', 'cc', '-target', 'wasm32-wasi']
 OPT = os.environ.get('IC705_WASM_OPT', '-O2')
-CFLAGS = [OPT, '-std=gnu11', '-DTHD7X_LITE', '-D_WASI_EMULATED_SIGNAL', '-Wno-format', f'-I{WEB}/shim/include', f'-I{M}']
+# no debug info and no build paths in the published wasm (-g0, prefix maps, stripped at link)
+CFLAGS = [OPT, '-g0', f'-ffile-prefix-map={WEB.parent}=.', '-std=gnu11', '-DTHD7X_LITE', '-D_WASI_EMULATED_SIGNAL', '-Wno-format', f'-I{WEB}/shim/include', f'-I{M}']
 srcs = [WEB / 'lite' / 'engine.c', WEB / 'core' / 'armv7.c', *sorted((WEB / 'shim').glob('*.c')), *sorted(M.glob('*.c'))]
 OBJ.mkdir(parents=True, exist_ok=True)
 deps = max(h.stat().st_mtime for d, pat in ((WEB / 'shim', '**/*.h'), (WEB / 'core', '*.h'), (WEB / 'lite', '*.h'),
@@ -23,7 +24,7 @@ for s in srcs:
         subprocess.run(CC + CFLAGS + ['-c', str(s), '-o', str(o)], check=True)
     objs.append(str(o))
 wasm = OUT / 'ic705-engine.wasm'
-subprocess.run(CC + ['-O2', '-mexec-model=reactor', *objs, '-o', str(wasm), '-lm'], check=True)
+subprocess.run(CC + ['-O2', '-g0', '-s', '-mexec-model=reactor', *objs, '-o', str(wasm), '-lm'], check=True)
 b64 = base64.b64encode(wasm.read_bytes()).decode()
 worker = '(function ic705Worker() {\n' + (HERE / 'worker.js').read_text().replace('/*WASM*/', b64) + '\n})();\n'
 (OUT / 'ic705-worker.js').write_text(worker)

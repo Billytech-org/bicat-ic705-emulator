@@ -28,8 +28,12 @@ const xy = e => { const r = cv.getBoundingClientRect(); return { x: Math.round((
 cv.onpointerdown = e => send({ t: 'touch', ...xy(e) });
 cv.onpointerup = () => send({ t: 'touch', up: true });
 document.getElementById('max').onchange = e => send({ t: 'speed', max: e.target.checked });
-document.getElementById('file').onchange = async e => {
-  const f = e.target.files[0]; if (!f) return;
+// settings: the page keeps the last 'saved' EEPROM (the real page stores it in IndexedDB); restart() boots again with it
+let lastFile = null, lastSettings = null;
+window.restart = () => { if (w) w.terminate(); w = null; start(lastFile, lastSettings); };
+document.getElementById('file').onchange = e => { const f = e.target.files[0]; if (f) start(f, null); };
+async function start(f, settings) {
+  lastFile = f;
   let r;
   try {
     r = await IC705_IMPORT.importUpdater(f, { progress: (step) => { st.textContent = step; } });
@@ -47,8 +51,8 @@ document.getElementById('file').onchange = async e => {
     } else if (d.t === 'stat') {
       window.engineStat = d;
       st.textContent = `${d.vtime.toFixed(1)} s virtual, ${d.speed.toFixed(2)}x real time, idle ${(100 * d.idle / Math.max(d.vtime, 1e-9)).toFixed(0)} %, power ${d.power}`;
-    } else { window.engineLog.push(d); if (d.t === 'error') st.textContent = 'error: ' + d.text; if (d.t === 'ready') st.textContent = 'running'; }
+    } else { if (d.t === 'saved') lastSettings = d.settings.slice(0); window.engineLog.push(d); if (d.t === 'error') st.textContent = 'error: ' + d.text; if (d.t === 'ready') st.textContent = 'running'; }
   };
-  w.postMessage({ t: 'load', image: r.image.buffer }, [r.image.buffer]);
-};
+  w.postMessage({ t: 'load', image: r.image.buffer, settings: settings ? settings.slice(0) : undefined }, [r.image.buffer]);
+}
 </script></body></html>

@@ -25,6 +25,7 @@ def main():
     ap.add_argument('update'); ap.add_argument('out')
     ap.add_argument('--boot', type=float, default=300)
     ap.add_argument('--chromium', default='/usr/bin/chromium')
+    ap.add_argument('--reload', action='store_true', help='then boot again with the saved settings')
     a = ap.parse_args()
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
     res = {'checks': {}}
@@ -78,7 +79,21 @@ def main():
             ok('main dial changes the frequency', ch3 > 50, f'{ch3} px')
             page.screenshot(path=str(out / 'dial.png'))
             page.evaluate('engine.postMessage({t:"save"})'); time.sleep(1)
+            n = page.evaluate('(() => { const s = window.engineLog.filter(e => e.t === "saved").pop(); if (!s) return -1; let n = 0; for (const b of new Uint8Array(s.settings)) if (b !== 255) n++; return n; })()')
+            ok('save hands over the settings EEPROM (written bytes)', n > 0, f'{n} of 262144 bytes not blank')
         res['stat_end'] = page.evaluate('window.engineStat')
+        if lit_at and a.reload:
+            # boot again with the saved settings EEPROM (as the page does from IndexedDB)
+            page.evaluate('window.engineLog.length = 0; window.engineStat = null; window.restart()')
+            t1 = time.time(); lit2 = None
+            while time.time() - t1 < a.boot:
+                time.sleep(2)
+                if lit(page) > 8000:
+                    lit2 = time.time() - t1; time.sleep(3); break
+            st2 = page.evaluate('window.engineStat') or {}
+            ok('boots again with the saved settings', lit2 is not None, f'main screen {lit2 and round(lit2)} s wall, vtime {st2.get("vtime")}')
+            page.screenshot(path=str(out / 'reload.png'))
+            res['stat_reload'] = st2
         res['log'] = [e for e in page.evaluate('window.engineLog') if e.get('t') != 'frame'][:50]
         ok('no network requests', not reqs, reqs[:5])
         b.close()
