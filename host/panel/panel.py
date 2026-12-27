@@ -47,7 +47,12 @@ sys.path.insert(0, str(ROOT / "host" / "tools"))
 import ic705_flash  # noqa: E402
 
 WINDOWS = sys.platform == "win32"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
+# QEMU -icount shift: guest time per instruction is 2**shift ns. With 1 (500 MIPS, faster than the radio's
+# 400 MHz Cortex-A9) the firmware's timed waits cost twice the host work they cost with 2 (250 MIPS), so 2 reaches
+# the first screen in about half the time (measured 151 s against 300-310 s). 3 is too slow: the firmware no
+# longer answers the CI-V power-on.
+SHIFT_DEFAULT = 2
 
 # Front keys. sub: sub-CPU front switch bit (scif3 keys705). adc: resistor-ladder key [channel, level].
 # From the emulator's earlier panel (host/live/panel/panel.html), each checked by pressing it in the emulator.
@@ -217,7 +222,8 @@ class KillOnClose:
 
 # ------------------------------------------------------------------ the radio
 class Radio:
-    def __init__(self, qemu, data, monitor):
+    def __init__(self, qemu, data, monitor, shift=None):
+        self.shift = shift or SHIFT_DEFAULT
         self.qemu, self.data, self.monitor_kind = qemu, data, monitor
         self.proc, self.mon, self.image, self.phase = None, None, None, "off"
         self.lock = threading.RLock()
@@ -250,7 +256,7 @@ class Radio:
             run = self.data / "run"
             run.mkdir(parents=True, exist_ok=True)
             cmd = [self.qemu, "-M", "rz-a1h", "-display", "none", "-kernel", str(d / "flash.bin"),
-                   "-serial", "none", "-icount", "shift=1,sleep=off", "-rtc", "base=utc,clock=vm"]
+                   "-serial", "none", "-icount", f"shift={self.shift},sleep=off", "-rtc", "base=utc,clock=vm"]
             for n in range(4):
                 cmd += ["-drive", f"if=none,id=ee705{n},format=raw,file={d / f'ee705_{n}.bin'}"]
             cmd += ["-global", "rza1h-riic.ee705-prefix=ee705"]
@@ -619,6 +625,9 @@ def main(argv=None):
     ap.add_argument("--qemu", default=os.environ.get("QEMU") or default_qemu())
     ap.add_argument("--data")
     ap.add_argument("--monitor", choices=("unix", "stdio"), default="stdio" if WINDOWS else "unix")
+    ap.add_argument("--icount-shift", type=int, choices=(1, 2), default=int(os.environ.get("IC705_ICOUNT_SHIFT", SHIFT_DEFAULT)),
+                    help="emulated CPU speed: 2 = 4 ns per instruction (250 MIPS, the default: twice as fast to the first "
+                         "screen), 1 = 2 ns (500 MIPS)")
     ap.add_argument("--idle-exit", type=float, default=0, help="stop when no page has been open for SECS")
     ap.add_argument("--start", help="start this image at once")
     ap.add_argument("--open", action="store_true", help="open the page in the browser")
@@ -628,7 +637,7 @@ def main(argv=None):
         a.qemu = os.path.abspath(a.qemu)
     (data / "images").mkdir(parents=True, exist_ok=True)
     KillOnClose()
-    radio, presence = Radio(a.qemu, data, a.monitor), Presence()
+    radio, presence = Radio(a.qemu, data, a.monitor, a.icount_shift), Presence()
     srv = Server(("127.0.0.1", a.port), make_handler(radio, presence))
     if a.idle_exit:
         threading.Thread(target=presence.watch, args=(radio, a.idle_exit), daemon=True).start()

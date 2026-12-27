@@ -58,6 +58,11 @@ own firmware file (`.dat`) into a data folder (`~/.ic705-emulator`, on Windows `
 starts QEMU on it and powers the radio on the way `usbhost.py` does (power key, USB enumeration, CI-V `18 01`).
 The radio's settings are kept between runs.
 
+The panel runs QEMU with `-icount shift=2` (4 ns per instruction, a 250 MIPS CPU) by default: the firmware's timed
+waits then cost half the host work, and the first screen comes in about 2 minutes instead of 5 on our test host.
+`--icount-shift 1` (or `IC705_ICOUNT_SHIFT=1`) gives the 2 ns per instruction of the tools above. 3 is too slow for
+the firmware: it no longer answers the power-on command.
+
 ```sh
 qemu-machine/setup.sh                       # or QEMU_FROM=qemu-11.1.1.tar.xz qemu-machine/setup.sh
 python3 host/panel/panel.py --open          # http://127.0.0.1:6705/
