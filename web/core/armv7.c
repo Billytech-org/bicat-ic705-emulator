@@ -256,7 +256,7 @@ static int align_fault_f(ArmCpu *c, uint32_t va, int size, int force)
 }
 #define align_fault(c, va, size) align_fault_f(c, va, size, 0)
 
-static uint32_t rd(ArmCpu *c, uint32_t va, int size, int user)
+static uint32_t rd_slow(ArmCpu *c, uint32_t va, int size, int user)
 {
     ArmTlbEntry tmp, *e;
     uint32_t v;
@@ -266,7 +266,7 @@ static uint32_t rd(ArmCpu *c, uint32_t va, int size, int user)
     if ((va & 0xfff) + size > 0x1000) {      /* page-crossing: byte-wise */
         int i;
         for (v = 0, i = 0; i < size && !c->exc; i++)
-            v |= rd(c, va + i, 1, user) << (8 * i);
+            v |= rd_slow(c, va + i, 1, user) << (8 * i);
         return c->exc ? 0 : v;
     }
     e = tlb_get(c, va, 0, user, &tmp);
@@ -281,7 +281,7 @@ static uint32_t rd(ArmCpu *c, uint32_t va, int size, int user)
     return c->bus.read(c->bus.opaque, e->pa | (va & 0xfff), size);
 }
 
-static void wr(ArmCpu *c, uint32_t va, uint32_t v, int size, int user)
+static void wr_slow(ArmCpu *c, uint32_t va, uint32_t v, int size, int user)
 {
     ArmTlbEntry tmp, *e;
     va = fcse(c, va);
@@ -290,7 +290,7 @@ static void wr(ArmCpu *c, uint32_t va, uint32_t v, int size, int user)
     if ((va & 0xfff) + size > 0x1000) {
         int i;
         for (i = 0; i < size && !c->exc; i++)
-            wr(c, va + i, (v >> (8 * i)) & 0xff, 1, user);
+            wr_slow(c, va + i, (v >> (8 * i)) & 0xff, 1, user);
         return;
     }
     e = tlb_get(c, va, 1, user, &tmp);
@@ -304,6 +304,32 @@ static void wr(ArmCpu *c, uint32_t va, uint32_t v, int size, int user)
         return;
     }
     c->bus.write(c->bus.opaque, e->pa | (va & 0xfff), v, size);
+}
+
+/* inline fast paths: an aligned access through a TLB hit on RAM (cannot cross a page, cannot fault) */
+static inline uint32_t rd(ArmCpu *c, uint32_t va, int size, int user)
+{
+    const ArmTlbEntry *e = &c->tlb[user][0][(va >> 12) & (ARM_TLB_SIZE - 1)];
+    if (__builtin_expect(e->tag == ((va & ~0xfffu) | 1) && e->host && !(va & (size - 1)), 1)) {
+        const uint8_t *p = e->host + (va & 0xfff);
+        uint32_t v;
+        if (size == 4) { memcpy(&v, p, 4); return v; }
+        if (size == 2) { uint16_t h; memcpy(&h, p, 2); return h; }
+        return *p;
+    }
+    return rd_slow(c, va, size, user);
+}
+static inline void wr(ArmCpu *c, uint32_t va, uint32_t v, int size, int user)
+{
+    const ArmTlbEntry *e = &c->tlb[user][1][(va >> 12) & (ARM_TLB_SIZE - 1)];
+    if (__builtin_expect(e->tag == ((va & ~0xfffu) | 1) && e->host && !(va & (size - 1)), 1)) {
+        uint8_t *p = e->host + (va & 0xfff);
+        if (size == 4) memcpy(p, &v, 4);
+        else if (size == 2) { uint16_t h = v; memcpy(p, &h, 2); }
+        else *p = v;
+        return;
+    }
+    wr_slow(c, va, v, size, user);
 }
 
 /* QEMU does not rotate unaligned LDR on v5: a plain unaligned access (or an alignment fault) */

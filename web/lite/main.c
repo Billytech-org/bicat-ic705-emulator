@@ -131,8 +131,13 @@ static uint32_t check_read(void *o, uint32_t pa, int size)
     return v;
 }
 
+static uint32_t pch_pc[65536], pch_n[65536], pch_total;
+static int64_t pch_from = -1;
+static int pch_cmp(const void *a, const void *b) { return (int)pch_n[*(const int *)b] - (int)pch_n[*(const int *)a]; }
+
 int main(int argc, char **argv)
 {
+    if (getenv("IC705_PCHIST")) pch_from = (int64_t)(atof(getenv("IC705_PCHIST")) * 1e9);
     const char *flash = NULL, *out = "lcd.ppm";
     double secs = 10;
     int64_t ns_per_insn = 4;
@@ -206,6 +211,16 @@ int main(int argc, char **argv)
             }
             if (r < 0) break;
             if (r == 0) { fprintf(stderr, "CHECK: end of recording, %llu instructions the same\n", (unsigned long long)cpu->insns); chk_n = 0; }
+        } else if (pch_from >= 0 && shim_virtual_ns >= pch_from) {
+            /* IC705_PCHIST=SECONDS: from then on, sample the PC every 997 instructions (guest profile) */
+            for (n = 0; (int64_t)n < budget; ) {
+                uint64_t k = arm_run(cpu, MIN(997, budget - (int64_t)n));
+                n += k;
+                if (k == 0 || cpu->halted) break;
+                uint32_t h = (cpu->r[15] * 2654435761u) >> 16;
+                while (pch_pc[h] && pch_pc[h] != cpu->r[15]) h = (h + 1) & 0xffff;
+                pch_pc[h] = cpu->r[15]; pch_n[h]++; pch_total++;
+            }
         } else {
             n = arm_run(cpu, budget);
         }
@@ -227,6 +242,20 @@ int main(int argc, char **argv)
         else if (shim_reset_requested == 2) break;
     }
     if (iolog) fclose(iolog);
+    if (getenv("IC705_RAMDUMP")) {           /* IC705_RAMDUMP=FILE: the first 4 MiB of on-chip RAM (0x20000000), for disassembly */
+        FILE *f = fopen(getenv("IC705_RAMDUMP"), "wb");
+        static uint8_t ram[4 << 20];
+        address_space_read(&address_space_memory, 0x20000000u, MEMTXATTRS_UNSPECIFIED, ram, sizeof(ram));
+        if (f) { fwrite(ram, 1, sizeof(ram), f); fclose(f); }
+    }
+    if (pch_total) {
+        static int idx[65536];
+        for (int i = 0; i < 65536; i++) idx[i] = i;
+        qsort(idx, 65536, sizeof(int), pch_cmp);
+        fprintf(stderr, "PC samples: %u (every 997 instructions)\n", pch_total);
+        for (int i = 0; i < 40 && pch_n[idx[i]]; i++)
+            fprintf(stderr, "  %08x %6u %5.2f %%\n", pch_pc[idx[i]], pch_n[idx[i]], 100.0 * pch_n[idx[i]] / pch_total);
+    }
     double w = wall() - t0;
     fprintf(stderr, "virtual %.3f s (idle %.3f s) in %.3f s wall = %.2fx real time; %llu insns, %.1f MIPS; pc %08x\n",
             shim_virtual_ns * 1e-9, idle_ns * 1e-9, w, shim_virtual_ns * 1e-9 / w,
