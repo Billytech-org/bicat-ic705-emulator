@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'">
+<title>IC-705 engine test</title>
+<style>body{font:14px sans-serif;background:#222;color:#ddd} canvas{width:480px;height:272px;background:#000;touch-action:none} button{margin:2px}</style>
+</head><body>
+<p>Engine test page (no artwork). Choose your own IC-705 firmware file from Icom (for example 705E140.dat). Nothing leaves this page.</p>
+<input type="file" id="file"> <span id="st">idle</span><br>
+<canvas id="lcd" width="480" height="272"></canvas><br>
+<div id="keys"></div>
+<label><input type="checkbox" id="max"> max speed</label>
+<script id="wsrc" type="text/plain">/*WORKER*/</script>
+<script>/*IMPORTER*/</script>
+<script>
+'use strict';
+const st = document.getElementById('st'), cv = document.getElementById('lcd'), cx = cv.getContext('2d');
+let w = null; window.engineLog = []; window.engineStat = null; window.engineFrames = 0;
+const send = m => w && w.postMessage(m);
+for (const k of ['POWER','MENU','EXIT','FUNCTION','QUICK','MULTI','AUTO TUNE','M.SCOPE','V/M','UP','DN','XFC']) {
+  const b = document.createElement('button'); b.textContent = k;
+  b.onpointerdown = () => send({ t: 'key', k, down: true });
+  b.onpointerup = () => send({ t: 'key', k, down: false });
+  document.getElementById('keys').append(b);
+}
+for (const [n, s] of [['dial -', -1], ['dial +', 1]]) { const b = document.createElement('button'); b.textContent = n; b.onclick = () => send({ t: 'encoder', steps: s }); document.getElementById('keys').append(b); }
+const xy = e => { const r = cv.getBoundingClientRect(); return { x: Math.round((e.clientX - r.left) * 480 / r.width), y: Math.round((e.clientY - r.top) * 272 / r.height) }; };
+cv.onpointerdown = e => send({ t: 'touch', ...xy(e) });
+cv.onpointerup = () => send({ t: 'touch', up: true });
+document.getElementById('max').onchange = e => send({ t: 'speed', max: e.target.checked });
+document.getElementById('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  let r;
+  try {
+    r = await IC705_IMPORT.importUpdater(f, { progress: (step) => { st.textContent = step; } });
+  } catch (err) { st.textContent = err.message; window.engineLog.push({ t: 'error', text: err.message }); return; }
+  window.importResult = { model: r.model, version: r.version, kind: r.kind };
+  window.engineLog.push({ t: 'imported', ...window.importResult });
+  const url = URL.createObjectURL(new Blob([document.getElementById('wsrc').textContent], { type: 'text/javascript' }));
+  w = new Worker(url);
+  window.engine = w;
+  w.onmessage = ({ data: d }) => {
+    if (d.t === 'frame') {
+      const img = cx.createImageData(d.w, d.h);
+      for (let i = 0, j = 0; j < d.rgb.length; i += 4, j += 3) { img.data[i] = d.rgb[j]; img.data[i+1] = d.rgb[j+1]; img.data[i+2] = d.rgb[j+2]; img.data[i+3] = 255; }
+      cx.putImageData(img, 0, 0); window.engineFrames++;
+    } else if (d.t === 'stat') {
+      window.engineStat = d;
+      st.textContent = `${d.vtime.toFixed(1)} s virtual, ${d.speed.toFixed(2)}x real time, idle ${(100 * d.idle / Math.max(d.vtime, 1e-9)).toFixed(0)} %, power ${d.power}`;
+    } else { window.engineLog.push(d); if (d.t === 'error') st.textContent = 'error: ' + d.text; if (d.t === 'ready') st.textContent = 'running'; }
+  };
+  w.postMessage({ t: 'load', image: r.image.buffer }, [r.image.buffer]);
+};
+</script></body></html>
