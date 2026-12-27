@@ -9,3 +9,5 @@ __pycache__/
 *.img
 /ee/
 live_cmd.txt
+# Built installers and source bundles (tools/win64-installer.sh, tools/source_bundle.sh)
+/dist/
