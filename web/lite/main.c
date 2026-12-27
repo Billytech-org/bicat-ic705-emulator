@@ -162,6 +162,16 @@ static int check_step(ArmCpu *cpu)
 }
 
 static uint32_t (*orig_read)(void *, uint32_t, int);
+static void (*orig_write)(void *, uint32_t, uint32_t, int);
+static FILE *iolog;      /* IC705_IOLOG=FILE: every I/O load and store in the recorder plugin's REC_IO_ONLY format */
+static int cpg(uint32_t pa) { return (pa >= 0xfcfe0000u && pa < 0xfcfe0500u) || (pa >= 0xfcff1800u && pa < 0xfcff1820u); }
+static void iolog_put(uint32_t pa, uint32_t v, int size, int store)
+{
+    uint32_t w[3] = { 1u | ((size == 4 ? 2u : size == 2 ? 1u : 0u) << 1) | (store ? 8u : 0u), pa, v };
+    if (!cpg(pa)) fwrite(w, 4, 3, iolog);
+}
+static uint32_t log_read(void *o, uint32_t pa, int size) { uint32_t v = orig_read(o, pa, size); iolog_put(pa, v, size, 0); return v; }
+static void log_write(void *o, uint32_t pa, uint32_t v, int size) { iolog_put(pa, v, size, 1); orig_write(o, pa, v, size); }
 static int io_bad;
 static uint32_t check_read(void *o, uint32_t pa, int size)
 {
@@ -216,6 +226,10 @@ int main(int argc, char **argv)
             orig_read = cpu->bus.read;
             cpu->bus.read = check_read;
         }
+    }
+    if (getenv("IC705_IOLOG") && (iolog = fopen(getenv("IC705_IOLOG"), "wb"))) {
+        orig_read = cpu->bus.read; orig_write = cpu->bus.write;
+        cpu->bus.read = log_read; cpu->bus.write = log_write;
     }
     int power = !getenv("IC705_NO_POWER");
     if (power) { char *err = NULL; shim_qom_set("/machine/gpio", "pin", "3.9=1", &err); }
@@ -272,6 +286,7 @@ int main(int argc, char **argv)
         if (shim_reset_requested == 1) { fprintf(stderr, "system reset at %.3f s\n", shim_virtual_ns * 1e-9); shim_system_reset(); }
         else if (shim_reset_requested == 2) break;
     }
+    if (iolog) fclose(iolog);
     double w = wall() - t0;
     fprintf(stderr, "virtual %.3f s (idle %.3f s) in %.3f s wall = %.2fx real time; %llu insns, %.1f MIPS; pc %08x\n",
             shim_virtual_ns * 1e-9, idle_ns * 1e-9, w, shim_virtual_ns * 1e-9 / w,

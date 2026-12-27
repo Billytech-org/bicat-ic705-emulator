@@ -12,9 +12,10 @@
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 static FILE *out; static uint64_t n, limit = 20000000;
 static void put(uint32_t w) { fwrite(&w, 4, 1, out); }
+static int io_only;      /* $REC_IO_ONLY: no PCs; loads and stores (bit 3 = store) */
 static void exec_cb(unsigned int vcpu, void *ud)
 {
-    put((uint32_t)(uintptr_t)ud);
+    if (!io_only) put((uint32_t)(uintptr_t)ud);
     if (++n >= limit) { fflush(out); fclose(out); fprintf(stderr, "recorder: %" PRIu64 " insns\n", n); _exit(0); }
 }
 static void mem_cb(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t va, void *ud)
@@ -37,7 +38,7 @@ static void mem_cb(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t va, v
     case QEMU_PLUGIN_MEM_VALUE_U32: val = v.data.u32; break;
     default: val = (uint32_t)v.data.u64; break;
     }
-    put(1 | (qemu_plugin_mem_size_shift(info) << 1));
+    put(1 | (qemu_plugin_mem_size_shift(info) << 1) | (qemu_plugin_mem_is_store(info) ? 8 : 0));
     put(pa);
     put(val);
 }
@@ -47,13 +48,14 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *ud)
     for (i = 0; i < k; i++) {
         struct qemu_plugin_insn *in = qemu_plugin_tb_get_insn(tb, i);
         qemu_plugin_register_vcpu_insn_exec_cb(in, exec_cb, QEMU_PLUGIN_CB_NO_REGS, (void *)(uintptr_t)qemu_plugin_insn_vaddr(in));
-        qemu_plugin_register_vcpu_mem_cb(in, mem_cb, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_R, NULL);
+        qemu_plugin_register_vcpu_mem_cb(in, mem_cb, QEMU_PLUGIN_CB_NO_REGS, io_only ? QEMU_PLUGIN_MEM_RW : QEMU_PLUGIN_MEM_R, NULL);
     }
 }
 QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t *info, int argc, char **argv)
 {
     const char *f = getenv("REC_OUT") ? getenv("REC_OUT") : "rec.bin";
     if (getenv("REC_LIMIT")) limit = strtoull(getenv("REC_LIMIT"), NULL, 0);
+    io_only = getenv("REC_IO_ONLY") != NULL;
     out = fopen(f, "wb");
     setvbuf(out, NULL, _IOFBF, 1 << 22);
     qemu_plugin_register_vcpu_tb_trans_cb(id, tb_trans, NULL);
