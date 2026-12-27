@@ -6,8 +6,11 @@
  * recording, raises the IRQ where QEMU took one, and stops at the first instruction whose address differs.
  * I/O stores are dropped (the recording already carries their effect on later loads).
  *
- * usage: replay FLASH.bin REC.bin
+ * usage: replay FLASH.bin REC.bin [-b]
+ * -b: benchmark: run free (batches of 1 M instructions, no PC comparison, I/O loads answered in recorded order)
+ *     for as many instructions as the recording holds; valid only for a stretch without interrupts.
  */
+#include <time.h>
 #include "../../core/armv7.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,7 +85,7 @@ int main(int argc, char **argv)
 {
     static ArmCpu cpu;
     ArmCpu *c = &cpu;
-    size_t fn, rn, i;
+    size_t fn, rn, i, n;
     uint8_t *flash, *ram = calloc(1, 0xA00000);
     ArmBus bus = { NULL, bus_read, bus_write };
     uint64_t steps = 0, irqs = 0, wakes = 0;
@@ -95,6 +98,25 @@ int main(int argc, char **argv)
     arm_init(c, pr, pw, bus);
     c->r[15] = 0x18000000u;
     c->undef_hook = undef_hook;
+    if (argc > 3 && !strcmp(argv[3], "-b")) {
+        uint64_t total = 0;
+        struct timespec t0, t1;
+        for (i = 0; i < nrec; i++) total += !(rec[i] & 1);
+        /* the I/O loads are answered in order: skip the PC words */
+        for (i = 0, n = 0; i < nrec; i++) {
+            if (rec[i] & 1) { rec[n++] = rec[i]; rec[n++] = rec[i + 1]; rec[n++] = rec[i + 2]; i += 2; }
+        }
+        nrec = n; ri = 0;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        while (c->insns < total - (1 << 20) && !bad) arm_run(c, 1 << 20);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        {
+            double s = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
+            fprintf(stderr, "benchmark: %llu instructions in %.3f s = %.1f M/s, pc %08x%s\n", (unsigned long long)c->insns,
+                    s, c->insns / s / 1e6, c->r[15], bad ? " (I/O mismatch)" : "");
+        }
+        return 0;
+    }
     while (ri < nrec && !bad) {
         uint32_t want;
         while (ri < nrec && (rec[ri] & 1)) {

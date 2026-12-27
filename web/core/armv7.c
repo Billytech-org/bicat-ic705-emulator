@@ -311,7 +311,19 @@ static inline uint32_t ld32(ArmCpu *c, uint32_t a, int u) { return rd(c, a, 4, u
 static inline void st32(ArmCpu *c, uint32_t a, uint32_t v, int u) { wr(c, a, v, 4, u); }
 
 /* instruction fetch; returns 0 on prefetch abort */
-static int fetch(ArmCpu *c, uint32_t pc, uint32_t *insn, int size)
+static int fetch_slow(ArmCpu *c, uint32_t pc, uint32_t *insn, int size);
+
+static inline int fetch(ArmCpu *c, uint32_t pc, uint32_t *insn, int size)
+{
+    if (c->fetch_tag == ((pc & ~0xfffu) | 1) && c->fetch_host) {
+        if (size == 4) memcpy(insn, c->fetch_host + (pc & 0xfff), 4);
+        else { uint16_t h; memcpy(&h, c->fetch_host + (pc & 0xfff), 2); *insn = h; }
+        return 1;
+    }
+    return fetch_slow(c, pc, insn, size);
+}
+
+static int fetch_slow(ArmCpu *c, uint32_t pc, uint32_t *insn, int size)
 {
     uint32_t va = fcse(c, pc);
     int user = is_user(c);
@@ -364,10 +376,10 @@ void arm_set_fiq(ArmCpu *c, int level) { c->fiq_line = level; c->pending = 1; }
 
 static void undef(ArmCpu *c, uint32_t insn)
 {
-    int t = (c->cpsr & CPSR_T) != 0;
+    uint32_t next = g_npc;      /* LR_und = the next instruction: +4 ARM and Thumb-2, +2 16-bit Thumb */
     if (c->undef_hook)
         c->undef_hook(c, insn, g_pc);
-    take_exception(c, ARM_MODE_UND, 0x04, g_pc + (t ? 2 : 4), 0);
+    take_exception(c, ARM_MODE_UND, 0x04, next, 0);
 }
 
 /* ---------------------------------------------------------------- helpers */
@@ -1043,8 +1055,14 @@ static void exec_arm(ArmCpu *c, uint32_t insn)
     }
     if (cond != 0xE && !cond_pass(c->cpsr, cond))
         return;
-    if (exec_arm_v7(c, insn))
-        return;
+    /* v6/v7 additions live in four corners of the v5 map: route only those to exec_arm_v7 */
+    switch ((insn >> 25) & 7) {
+    case 0: if ((insn & 0xf0) == 0x90 && exec_arm_v7(c, insn)) return; break;      /* LDREX family, MLS, UMAAL */
+    case 1: if ((insn & 0x01900000u) == 0x01000000u && exec_arm_v7(c, insn)) return; break;   /* MOVW/MOVT/hints */
+    case 3: if ((insn & 0x10) && exec_arm_v7(c, insn)) return; break;              /* media */
+    case 6: case 7: if (((insn >> 9) & 7) == 5 && exec_arm_v7(c, insn)) return; break;   /* VFP */
+    default: break;
+    }
 
     switch ((insn >> 25) & 7) {
     case 0:

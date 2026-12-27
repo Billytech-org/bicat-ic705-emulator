@@ -52,11 +52,13 @@ no NEON. SRS/RFE run once per interrupt (0.85 M in boot).
 * `tests/replay`, stock E140 image, `-icount shift=2`: the first 300,000,000 firmware instructions in lock-step with
   QEMU, 10,924 IRQs taken at the same instructions, no divergence (the firmware's lazy VFP enable, an UNDEFINED VMOV
   at the same PC in both, included). Recording 1.26 GB for 300 M instructions.
-* Speed of the interpreter (replay runner, one instruction per call, this busy host): native 28-31 M instructions/s,
-  WebAssembly (zig 0.13 `wasm32-wasi -O2`, Node 26 WASI) 95.3 M in 4.4 s = 21-22 M instructions/s.
-* What real time needs (QEMU instruction counts): ~2.1 G instructions from power-on to the first main screen
-  (0.47 G of them are NOP delay loops), ~40-50 M instructions per emulated second on the main screen. At 22 M/s:
-  first screen in ~95 s, main screen at ~0.45-0.55x real time before any optimisation.
+* Speed of the interpreter on this busy shared host (load 5-10):
+  free run (`replay -b`, the first 19.9 M firmware instructions, batches of 1 M): native 52.6 M instructions/s,
+  WebAssembly (zig 0.13 `wasm32-wasi -O2`, Node 26 WASI) 34.4 M/s. In lock-step mode (one instruction per call plus
+  the comparison) 95.3 M instructions: native 2.6 s, wasm 4.4 s (21.7 M/s).
+* What real time needs (QEMU, counting plugin): ~2.1 G instructions from power-on to the first main screen (0.47 G of
+  them NOP delay loops), and on the main screen 476 M instructions in 12.0 emulated s = ~40 M/s (no NOP loops there).
+  At 34 M/s: first main screen ~60 s after power-on, main screen ~0.85x real time, before a decode cache.
 
 ## Shim status
 
