@@ -31,6 +31,7 @@
   // ---------------------------------------------------------------- the radio
   const st = { phase: 'off', image: '', images: [], error: '', elapsed: 0, speed: 0, step: '' };
   let w = null, t0 = 0, frame = null, fseq = 0, saveWait = null, saveTimer = 0, dirty = false;
+  const KEY_HOLD = 400, downAt = new Map();
   const memImages = new Map();        // images imported in this visit (used if the browser refuses to store them)
   const state = async () => {
     try { st.images = (await keys('images')).map(String); } catch (e) { st.images = []; }
@@ -121,7 +122,17 @@
       switch (p) {
       case '/api/start': await start(String(q.image || st.image || st.images[0] || '')); break;
       case '/api/stop': await stop(); break;
-      case '/api/key': if (w) w.postMessage({ t: 'key', k: String(q.key), down: !!q.down }); break;
+      case '/api/key': {
+        // the radio runs at about a third of real time here: a short click must still last long enough in the
+        // radio's own time for its key scan, so a release comes at least KEY_HOLD ms after the press
+        const k = String(q.key), me = w;
+        if (!me) break;
+        if (q.down) { downAt.set(k, performance.now()); me.postMessage({ t: 'key', k, down: true }); break; }
+        const wait = Math.max(0, (downAt.get(k) || 0) + KEY_HOLD - performance.now());
+        downAt.delete(k);
+        setTimeout(() => { if (w === me) me.postMessage({ t: 'key', k, down: false }); }, wait);
+        break;
+      }
       case '/api/encoder': if (w) w.postMessage({ t: 'encoder', enc: q.enc | 0, steps: q.steps | 0 }); break;
       case '/api/dial': if (w) w.postMessage({ t: 'dial', counts: q.counts | 0 }); break;
       case '/api/touch': if (w) w.postMessage(q.up ? { t: 'touch', up: true } : { t: 'touch', x: q.x | 0, y: q.y | 0 }); break;
