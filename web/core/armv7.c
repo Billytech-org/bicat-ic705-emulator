@@ -767,7 +767,7 @@ static void hint(ArmCpu *c, unsigned op)
     switch (op) {
     case 2:                                   /* WFE */
         if (c->event) c->event = 0;
-        else c->halted = 2;
+        else if (!c->wfe_is_nop) c->halted = 2;
         break;
     case 3: c->halted = 1; break;             /* WFI */
     case 4: c->event = 1; break;              /* SEV (one CPU: sets our own event) */

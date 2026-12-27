@@ -63,6 +63,7 @@ struct ArmCpu {
     int irq_line, fiq_line;
     int halted;               /* in WFI / WFE */
     int event;                /* event register (SEV, exceptions) */
+    int wfe_is_nop;           /* 1: WFE never sleeps (QEMU's TCG treats it as a yield) */
     int pending;              /* re-check exceptions before the next insn */
     int stop_req;             /* host: leave arm_run after this insn */
     /* idle hint: taking the branch at idle_branch to idle_target sleeps like WFI (0 = off). */

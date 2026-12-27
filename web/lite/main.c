@@ -214,6 +214,7 @@ int main(int argc, char **argv)
     if (!ms) { fprintf(stderr, "no machine rz-a1h\n"); return 1; }
     ArmCpu *cpu = shim_cpu->core;
     cpu->undef_hook = undef_log;
+    cpu->wfe_is_nop = getenv("IC705_WFE_NOP") != NULL;
     shim_ns_per_insn = ns_per_insn;
 
     if (getenv("IC705_CHECK")) {
