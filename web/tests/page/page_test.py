@@ -85,11 +85,14 @@ def main():
         if lit_at and a.reload:
             # boot again with the saved settings EEPROM (as the page does from IndexedDB)
             page.evaluate('window.engineLog.length = 0; window.engineStat = null; window.restart()')
-            t1 = time.time(); lit2 = None
+            # the main screen = more than 8000 lit pixels in three samples in a row (a boot with settings shows a
+            # bright opening screen first, then the opening message)
+            t1 = time.time(); lit2 = None; run = 0
             while time.time() - t1 < a.boot:
                 time.sleep(2)
-                if lit(page) > 8000:
-                    lit2 = time.time() - t1; time.sleep(3); break
+                run = run + 1 if lit(page) > 8000 else 0
+                if run == 3:
+                    lit2 = time.time() - t1 - 4; break
             st2 = page.evaluate('window.engineStat') or {}
             ok('boots again with the saved settings', lit2 is not None, f'main screen {lit2 and round(lit2)} s wall, vtime {st2.get("vtime")}')
             page.screenshot(path=str(out / 'reload.png'))
