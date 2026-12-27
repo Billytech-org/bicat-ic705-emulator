@@ -18,7 +18,10 @@ has comments carries an `SPDX-License-Identifier` line that says which licence a
 4. `web/` (the browser engine) is licensed under the GNU General Public License, version 2 or (at your
    option) any later version (`LICENSES/GPL-2.0-or-later.txt`): its CPU interpreter grew from the GPL-2.0-or-later ARM
    interpreter of the same owner's TH-D7x web engine, and it is built against the QEMU device API. Exception:
-   `web/importer/ic705_import.js` is MIT, like `host/tools/ic705_flash.py` that it ports. The built engine
+   `web/importer/ic705_import.js` is MIT, like `host/tools/ic705_flash.py` that it ports; `web/page/` (the web page's
+   adapter from the desktop panel to the engine, and its builder) and `web/tests/page/face_page_test.py` are MIT, like
+   the panel in `host/panel/`. The built page (`ic705-emulator.html`) contains the GPL engine, so whoever passes the
+   page on passes the engine's source with it, as for any GPL program. The built engine
    (`ic705-worker.js`, wasm inside) also contains zig 0.13's wasi-libc (Apache-2.0 WITH LLVM-exception, MIT and CC0
    parts) and emscripten's emmalloc allocator (MIT / University of Illinois NCSA).
 
