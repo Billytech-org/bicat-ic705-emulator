@@ -15,9 +15,12 @@ has comments carries an `SPDX-License-Identifier` line that says which licence a
 3. The machine started from jeskko/ic7300-homebrew @84fb65b (MIT, copyright line in `LICENSE`): the device models, the QEMU patch and the
    tools in `qemu-machine/tools/` are his IC-7300 work, adapted to the IC-705 where they differ. Files that are still
    his, or changed from his, keep his copyright next to ours.
-4. `web/` (the browser engine, work in progress) is licensed under the GNU General Public License, version 2 or (at your
+4. `web/` (the browser engine) is licensed under the GNU General Public License, version 2 or (at your
    option) any later version (`LICENSES/GPL-2.0-or-later.txt`): its CPU interpreter grew from the GPL-2.0-or-later ARM
-   interpreter of the same owner's TH-D7x web engine, and it is built against the QEMU device API.
+   interpreter of the same owner's TH-D7x web engine, and it is built against the QEMU device API. Exception:
+   `web/importer/ic705_import.js` is MIT, like `host/tools/ic705_flash.py` that it ports. The built engine
+   (`ic705-worker.js`, wasm inside) also contains zig 0.13's wasi-libc (Apache-2.0 WITH LLVM-exception, MIT and CC0
+   parts) and emscripten's emmalloc allocator (MIT / University of Illinois NCSA).
 
 ## What is not here
 
