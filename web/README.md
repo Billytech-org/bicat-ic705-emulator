@@ -105,3 +105,11 @@ All 25 machine sources compile and link against the shim (`lite/`), including `r
 `hw/intc/arm_gic.h` with our own GIC model (`shim_gic.c`, behaviour of QEMU's uniprocessor revision-1 `arm_gic`) and
 `hw/nvram/eeprom_at24c.h` with our own AT24C model (`shim_at24c.c`; the four 64 KiB settings blocks are exported with
 `shim_at24c_mem()` for the page's settings). Bottom halves run as zero-delay virtual-clock timers.
+
+## The web page with the drawn panel (web/page)
+`python3 web/page/build_page.py` builds `web/page/dist/ic705-emulator.html`: one offline file with the desktop
+panel (host/panel/static, art from host/panel/art/faces, eight themes and Colours), `web/page/shim.js` answering the
+panel's `/api` and `/art` calls inside the page (engine worker, IndexedDB for the imported image and the radio's
+settings; settings are written every 20 s while changed, on Stop and on leaving the page) and the importer.
+Test: `python3 web/tests/page/face_page_test.py 705E140.dat OUT` (Chromium, file://; import, main screen, MENU,
+EXIT, main dial, theme, Stop, reload, start from storage, no network requests, no page errors).
