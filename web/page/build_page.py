@@ -41,6 +41,10 @@ sub('<script src="/static/panel.js"></script>',
     '<script type="application/json" id="art-json">' + art_json + '</script>\n'
     '<script type="text/plain" id="worker-src">' + worker + '</script>\n'
     '<script>\n' + imp + '\n</script>\n<script>\n' + shim + '\n</script>\n<script>\n' + js + '\n</script>')
+sub('hold for a long press. Not affiliated with Icom.\n</footer>',
+    'hold for a long press. Not affiliated with Icom.<br>\n  Everything runs in this page; your update file, the image made from it and the radio\'s settings stay in this\n'
+    '  browser. Engine GPL-2.0-or-later, page MIT; source code and licences:\n'
+    '  <a style="color:inherit" href="https://github.com/Billytech-org/bicat-ic705-emulator">github.com/Billytech-org/bicat-ic705-emulator</a>.\n</footer>')
 out = HERE / 'dist' / 'ic705-emulator.html'
 out.parent.mkdir(exist_ok=True)
 out.write_text(html)
