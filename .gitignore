@@ -13,3 +13,4 @@ live_cmd.txt
 /dist/
 # web engine build outputs
 /web/build/
+/web/lite/ic705-lite

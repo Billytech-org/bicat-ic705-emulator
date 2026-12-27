@@ -2,7 +2,7 @@
 /* qemu-shim: virtual clock and timers, threads, chardev, block, I2C, console, input, loader,
  * CPU glue to web/core, machines, reset, time of day, sockets. Own code. */
 #include "qemu-shim-hw.h"
-#include "../core/arm926.h"
+#include "../core/armv7.h"
 
 /* ---------------------------------------------------------------- clocks and timers */
 int64_t shim_virtual_ns;
@@ -75,6 +75,20 @@ void timer_del(QEMUTimer *ts) { if (ts->expire_time >= 0) timer_unlink(ts); }
 void timer_free(QEMUTimer *ts) { timer_del(ts); g_free(ts); }
 bool timer_pending(QEMUTimer *ts) { return ts->expire_time >= 0; }
 int64_t timer_expire_time_ns(QEMUTimer *ts) { return ts->expire_time; }
+
+struct QEMUBH { QEMUTimer t; QEMUBHFunc *cb; void *opaque; };
+static void bh_fire(void *opaque) { QEMUBH *bh = opaque; bh->cb(bh->opaque); }
+QEMUBH *qemu_bh_new(QEMUBHFunc *cb, void *opaque)
+{
+    QEMUBH *bh = g_new0(QEMUBH, 1);
+    timer_init_full(&bh->t, QEMU_CLOCK_VIRTUAL, SCALE_NS, bh_fire, bh);
+    bh->cb = cb;
+    bh->opaque = opaque;
+    return bh;
+}
+void qemu_bh_schedule(QEMUBH *bh) { if (!timer_pending(&bh->t)) timer_mod_ns(&bh->t, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)); }
+void qemu_bh_cancel(QEMUBH *bh) { timer_del(&bh->t); }
+void qemu_bh_delete(QEMUBH *bh) { timer_del(&bh->t); g_free(bh); }
 
 int64_t shim_next_deadline(void)
 {
@@ -334,6 +348,12 @@ bool i2c_slave_realize_and_unref(I2CSlave *dev, I2CBus *bus, Error **errp)
     if (bus->n_slaves < 16) bus->slaves[bus->n_slaves++] = dev;
     return qdev_realize(DEVICE(dev), BUS(bus), errp);
 }
+I2CSlave *i2c_slave_new(const char *name, uint8_t addr)
+{
+    I2CSlave *s = (I2CSlave *)qdev_new(name);
+    s->address = addr;
+    return s;
+}
 I2CSlave *i2c_slave_create_simple(I2CBus *bus, const char *name, uint8_t addr)
 {
     I2CSlave *s = (I2CSlave *)qdev_new(name);
@@ -407,6 +427,29 @@ int rom_add_blob_fixed(const char *name, const void *blob, size_t len, hwaddr ad
     roms = r;
     return 0;
 }
+const void *shim_kernel_blob;
+size_t shim_kernel_len;
+
+int rom_add_file_fixed(const char *file, hwaddr addr, int index)
+{
+    FILE *f;
+    long n;
+    void *b;
+    int r;
+    (void)index;
+    if (!strcmp(file, "blob:"))
+        return shim_kernel_blob ? rom_add_blob_fixed(file, shim_kernel_blob, shim_kernel_len, addr) : -1;
+    f = fopen(file, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    b = g_malloc(n > 0 ? n : 1);
+    if (n < 0 || fread(b, 1, n, f) != (size_t)n) { fclose(f); g_free(b); return -1; }
+    fclose(f);
+    r = rom_add_blob_fixed(file, b, n, addr);
+    g_free(b);
+    return r;
+}
+
 void shim_rom_reset(void)
 {
     for (Rom *r = roms; r; r = r->next)
@@ -423,7 +466,7 @@ static void cpu_irq_in(void *opaque, int n, int level)
 }
 static void tlb_flush_hook(void) { arm_tlb_flush(&the_core); }
 extern void (*shim_on_memory_change)(void);
-static const TypeInfo cpu_type = { .name = "arm926-arm-cpu", .parent = TYPE_DEVICE, .instance_size = sizeof(ARMCPU) };
+static const TypeInfo cpu_type = { .name = "cortex-a9-arm-cpu", .parent = TYPE_DEVICE, .instance_size = sizeof(ARMCPU) };
 static void cpu_register(void) { type_register_static(&cpu_type); }
 type_init(cpu_register)
 
@@ -490,6 +533,8 @@ void shim_system_reset(void)
     shim_reset_requested = 0;
 }
 
+const char *shim_kernel_filename;
+
 MachineState *shim_machine_create(const char *name)
 {
     MachineReg *m;
@@ -503,6 +548,7 @@ MachineState *shim_machine_create(const char *name)
     ms = (MachineState *)object_new("machine");
     object_property_add_child(NULL, "machine", OBJECT(ms));
     ms->cpu_type = mc->default_cpu_type;
+    ms->kernel_filename = shim_kernel_filename;
     ms->ram_size = mc->default_ram_size;
     ms->ram = g_new0(MemoryRegion, 1);
     memory_region_init_ram(ms->ram, NULL, mc->default_ram_id ? mc->default_ram_id : "ram", ms->ram_size, &error_fatal);
@@ -522,3 +568,6 @@ uint32_t thd7x_lite_pc(void)
 {
     return the_core.r[15];
 }
+
+/* exec/icount.h: the raw instruction count (QEMU's -icount counter) */
+int64_t icount_get_raw(void) { return shim_cpu ? (int64_t)shim_cpu->core->insns : 0; }

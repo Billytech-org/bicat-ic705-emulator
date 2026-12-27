@@ -236,6 +236,10 @@ ObjectProperty *object_property_add_str(Object *obj, const char *name, ObjStrGet
 typedef enum { OBJ_PROP_FLAG_READ = 1, OBJ_PROP_FLAG_WRITE = 2, OBJ_PROP_FLAG_READWRITE = 3 } ObjectPropertyFlags;
 ObjectProperty *object_property_add_uint32_ptr(Object *obj, const char *name, uint32_t *v, ObjectPropertyFlags flags);
 ObjectProperty *object_property_add_uint64_ptr(Object *obj, const char *name, uint64_t *v, ObjectPropertyFlags flags);
+ObjectProperty *object_property_add_bool(Object *obj, const char *name, bool (*get)(Object *, Error **),
+                                         void (*set)(Object *, bool, Error **));
+uint64_t object_property_get_uint(Object *obj, const char *name, Error **errp);
+bool object_property_set_uint(Object *obj, const char *name, uint64_t value, Error **errp);
 bool object_property_set_str(Object *obj, const char *name, const char *value, Error **errp);
 char *object_property_get_str(Object *obj, const char *name, Error **errp);
 bool object_property_set_int(Object *obj, const char *name, int64_t value, Error **errp);
@@ -364,6 +368,8 @@ void memory_region_ref(MemoryRegion *mr);
 const char *memory_region_name(const MemoryRegion *mr);
 MemTxResult address_space_read(AddressSpace *as, hwaddr addr, MemTxAttrs attrs, void *buf, hwaddr len);
 MemTxResult address_space_write(AddressSpace *as, hwaddr addr, MemTxAttrs attrs, const void *buf, hwaddr len);
+/* like address_space_write, but also into ROM (the loader's and the flash controller's write path) */
+MemTxResult address_space_write_rom(AddressSpace *as, hwaddr addr, MemTxAttrs attrs, const void *buf, hwaddr len);
 MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs, void *buf, hwaddr len, bool is_write);
 uint32_t address_space_ldl_le(AddressSpace *as, hwaddr addr, MemTxAttrs attrs, MemTxResult *result);
 void address_space_stl_le(AddressSpace *as, hwaddr addr, uint32_t val, MemTxAttrs attrs, MemTxResult *result);

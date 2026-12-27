@@ -607,7 +607,7 @@ void qdev_prop_set_int32(DeviceState *d, const char *n, int32_t v) { int64_t x =
 void qdev_prop_set_bit(DeviceState *d, const char *n, bool v) { uint64_t x = v; qprop_set_raw(d, n, PROP_BOOL, &x); }
 void qdev_prop_set_string(DeviceState *d, const char *n, const char *v) { qprop_set_raw(d, n, PROP_STR, &v); }
 void qdev_prop_set_chr(DeviceState *d, const char *n, Chardev *v) { qprop_set_raw(d, n, PROP_CHR, &v); }
-void qdev_prop_set_drive_err(DeviceState *d, const char *n, BlockBackend *v, Error **errp) { (void)errp; qprop_set_raw(d, n, PROP_DRIVE, &v); }
+bool qdev_prop_set_drive_err(DeviceState *d, const char *n, BlockBackend *v, Error **errp) { (void)errp; qprop_set_raw(d, n, PROP_DRIVE, &v); return true; }
 
 /* buses */
 void qbus_init(void *bus, size_t size, const char *typename, DeviceState *parent, const char *name)
@@ -701,4 +701,42 @@ ObjectProperty *object_property_add_uint64_ptr(Object *obj, const char *name, ui
 {
     return object_property_add(obj, name, "uint64", (flags & OBJ_PROP_FLAG_READ) ? prop_get_u64 : NULL,
                                (flags & OBJ_PROP_FLAG_WRITE) ? prop_set_u64 : NULL, NULL, v);
+}
+
+/* object_property_add_bool: getter/setter pair (QEMU qom/object.c API) */
+typedef struct BoolProp { bool (*get)(Object *, Error **); void (*set)(Object *, bool, Error **); } BoolProp;
+static void prop_get_bool(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    BoolProp *b = opaque;
+    bool x = b->get(obj, errp);
+    visit_type_bool(v, name, &x, errp);
+}
+static void prop_set_bool(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    BoolProp *b = opaque;
+    bool x;
+    if (visit_type_bool(v, name, &x, errp)) b->set(obj, x, errp);
+}
+ObjectProperty *object_property_add_bool(Object *obj, const char *name, bool (*get)(Object *, Error **),
+                                         void (*set)(Object *, bool, Error **))
+{
+    BoolProp *b = g_new0(BoolProp, 1);
+    b->get = get;
+    b->set = set;
+    return object_property_add(obj, name, "bool", get ? prop_get_bool : NULL, set ? prop_set_bool : NULL, NULL, b);
+}
+
+uint64_t object_property_get_uint(Object *obj, const char *name, Error **errp)
+{
+    char *t = object_property_get_str(obj, name, errp);
+    uint64_t v = t ? strtoull(t, NULL, 0) : 0;
+    g_free(t);
+    return v;
+}
+
+bool object_property_set_uint(Object *obj, const char *name, uint64_t value, Error **errp)
+{
+    char b[32];
+    snprintf(b, sizeof(b), "%" PRIu64, value);
+    return object_property_set_str(obj, name, b, errp);
 }

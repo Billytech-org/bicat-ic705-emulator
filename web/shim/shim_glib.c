@@ -228,3 +228,6 @@ bool g_file_set_contents(const char *path, const char *contents, long len, GErro
     return true;
 #endif
 }
+
+extern int64_t (*shim_host_ns)(void);
+int64_t qemu_clock_get_ns_host_for_glib(void) { return shim_host_ns(); }

@@ -17,6 +17,20 @@ typedef int gboolean;
 typedef uint8_t guint8;
 typedef uint32_t guint32;
 typedef int64_t gint64;
+static inline size_t g_strlcat(char *dest, const char *src, size_t n)
+{
+    size_t d = strlen(dest), l = strlen(src);
+    if (d + 1 < n) { size_t c = l < n - d - 1 ? l : n - d - 1; memcpy(dest + d, src, c); dest[d + c] = 0; }
+    return d + l;
+}
+static inline char *g_strchomp(char *s)
+{
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0;
+    return s;
+}
+int64_t qemu_clock_get_ns_host_for_glib(void);
+#define g_get_monotonic_time() (qemu_clock_get_ns_host_for_glib() / 1000)
 typedef uint64_t guint64;
 typedef size_t gsize;
 typedef void *gpointer;

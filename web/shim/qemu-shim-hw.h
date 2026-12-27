@@ -40,6 +40,8 @@ struct CharBackend {
     void *opaque;
 };
 #define TYPE_CHARDEV "chardev"
+/* named chardevs (-chardev id=...): none in the lite engines */
+static inline Chardev *qemu_chr_find(const char *name) { (void)name; return NULL; }
 #define CHARDEV(obj) ((Chardev *)(obj))
 #define CHARDEV_CLASS(klass) ((ChardevClass *)(klass))
 #define CHARDEV_GET_CLASS(obj) ((ChardevClass *)object_get_class(OBJECT(obj)))
@@ -84,10 +86,22 @@ int blk_pread(BlockBackend *blk, int64_t offset, int64_t bytes, void *buf, int f
 int blk_pwrite(BlockBackend *blk, int64_t offset, int64_t bytes, const void *buf, int flags);
 int64_t blk_getlength(BlockBackend *blk);
 bool blk_is_read_only(BlockBackend *blk);
-void qdev_prop_set_drive_err(DeviceState *dev, const char *name, BlockBackend *value, Error **errp);
+bool qdev_prop_set_drive_err(DeviceState *dev, const char *name, BlockBackend *value, Error **errp);
 #define qdev_prop_set_drive(dev, name, value) qdev_prop_set_drive_err(dev, name, value, error_abort)
 /* lite: attach host buffers as drives (the buffer stays owned by the caller) */
 BlockBackend *shim_drive_attach(BlockInterfaceType type, int unit, uint8_t *data, uint64_t size, const char *name);
+
+/* ---------------------------------------------------------------- bottom halves */
+/* A bottom half runs as soon as the CPU leaves its current slice: a virtual-clock timer due now. */
+typedef struct QEMUBH QEMUBH;
+typedef void QEMUBHFunc(void *opaque);
+QEMUBH *qemu_bh_new(QEMUBHFunc *cb, void *opaque);
+#define qemu_bh_new_guarded(cb, opaque, guard) qemu_bh_new((cb), (opaque))
+void qemu_bh_schedule(QEMUBH *bh);
+void qemu_bh_cancel(QEMUBH *bh);
+void qemu_bh_delete(QEMUBH *bh);
+/* -drive by name: none in the lite engines */
+static inline BlockBackend *blk_by_name(const char *name) { (void)name; return NULL; }
 
 /* ---------------------------------------------------------------- I2C */
 enum i2c_event { I2C_START_RECV, I2C_START_SEND, I2C_START_SEND_ASYNC, I2C_FINISH, I2C_NACK };
@@ -128,12 +142,20 @@ uint8_t i2c_recv(I2CBus *bus);
 bool i2c_bus_busy(I2CBus *bus);
 bool i2c_slave_realize_and_unref(I2CSlave *dev, I2CBus *bus, Error **errp);
 I2CSlave *i2c_slave_create_simple(I2CBus *bus, const char *name, uint8_t addr);
+I2CSlave *i2c_slave_new(const char *name, uint8_t addr);
 
 /* ---------------------------------------------------------------- SD */
 typedef struct SDRequest { uint32_t cmd; uint32_t arg; uint8_t crc; } SDRequest;
 typedef struct SDState SDState;
 typedef struct SDBus { BusState qbus; SDState *card; } SDBus;
 #define TYPE_SD_BUS "sd-bus"
+/* the bus class hooks a controller can set (sdhi.c: card-detect); the lite SD card calls them when present */
+typedef struct SDBusClass {
+    ObjectClass parent_class;
+    void (*set_inserted)(DeviceState *dev, bool inserted);
+    void (*set_readonly)(DeviceState *dev, bool readonly);
+} SDBusClass;
+#define SD_BUS_CLASS(klass) ((SDBusClass *)(klass))
 #define TYPE_SD_CARD "sd-card"
 #define SD_BUS(obj) ((SDBus *)(obj))
 int sdbus_do_command(SDBus *sd, SDRequest *req, uint8_t *response, size_t respsz);
@@ -174,6 +196,7 @@ static inline int surface_stride(DisplaySurface *s) { return s->stride; }
 static inline int surface_width(DisplaySurface *s) { return s->width; }
 static inline int surface_height(DisplaySurface *s) { return s->height; }
 static inline int surface_bytes_per_pixel(DisplaySurface *s) { (void)s; return 4; }
+static inline int surface_bits_per_pixel(DisplaySurface *s) { (void)s; return 32; }
 extern QemuConsole *shim_console;      /* the first graphic console */
 
 /* ---------------------------------------------------------------- input */
@@ -234,11 +257,15 @@ int qemu_input_linux_to_qcode(int lnx);
 
 /* ---------------------------------------------------------------- loader */
 int rom_add_blob_fixed(const char *name, const void *blob, size_t len, hwaddr addr);
+/* the file, or with the name "blob:" the image the engine was handed (shim_kernel_blob/len); index ignored */
+int rom_add_file_fixed(const char *file, hwaddr addr, int index);
+extern const void *shim_kernel_blob;
+extern size_t shim_kernel_len;
 void shim_rom_reset(void);
 
 /* ---------------------------------------------------------------- CPU and boards */
 typedef struct CPUState { DeviceState parent_obj; struct ArmCpu *core; } CPUState;
-typedef struct ARMCPU { CPUState parent_obj; } ARMCPU;
+typedef struct ARMCPU { CPUState parent_obj; struct { uint32_t regs[16]; } env; } ARMCPU;   /* env: never filled (debug lines only) */
 #define CPU(obj) ((CPUState *)(obj))
 #define ARM_CPU(obj) ((ARMCPU *)(obj))
 #define ARM_CPU_TYPE_NAME(name) (name "-arm-cpu")
@@ -254,6 +281,7 @@ typedef struct MachineState {
     MemoryRegion *ram;
     uint64_t ram_size;
     const char *cpu_type;
+    const char *kernel_filename;   /* -kernel; the web engine passes "blob:" and sets shim_kernel_blob */
 } MachineState;
 typedef struct MachineClass {
     ObjectClass parent_class;

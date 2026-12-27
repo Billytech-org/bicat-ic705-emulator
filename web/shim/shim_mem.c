@@ -364,6 +364,19 @@ MemTxResult address_space_write(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
 {
     return address_space_rw(as, addr, attrs, (void *)buf, len, true);
 }
+MemTxResult address_space_write_rom(AddressSpace *as, hwaddr addr, MemTxAttrs attrs, const void *buf, hwaddr len)
+{
+    const uint8_t *b = buf;
+    while (len) {
+        hwaddr n = 0x1000 - (addr & 0xfff);
+        uint8_t *h = shim_pmap_r[(uint32_t)addr >> 12];
+        if (n > len) n = len;
+        if (h) memcpy(h + (addr & 0xfff), b, n);
+        else address_space_write(as, addr, attrs, b, n);
+        addr += n; b += n; len -= n;
+    }
+    return MEMTX_OK;
+}
 uint32_t address_space_ldl_le(AddressSpace *as, hwaddr addr, MemTxAttrs attrs, MemTxResult *result)
 {
     uint32_t v = 0;
