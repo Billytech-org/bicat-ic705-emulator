@@ -1,0 +1,155 @@
+{
+ "_license": "SPDX-License-Identifier: MIT",
+ "_comment": "face: radio = the drawing of the running model (faces/ic705). vars: colours of the drawing. page: page background. Same ids and names as the TH-D74/TH-D75 themes.",
+ "default": "radio",
+ "colors": [
+  [
+   "--case",
+   "Body"
+  ],
+  [
+   "--deck",
+   "Front"
+  ],
+  [
+   "--key",
+   "Keys"
+  ],
+  [
+   "--ink",
+   "Main legends"
+  ],
+  [
+   "--fn",
+   "Second legends"
+  ],
+  [
+   "--trim",
+   "Dial ring"
+  ],
+  [
+   "--mark",
+   "Knob marks"
+  ],
+  [
+   "--model",
+   "Model name"
+  ]
+ ],
+ "themes": [
+  {
+   "id": "radio",
+   "name": "Like the radio",
+   "face": "radio"
+  },
+  {
+   "id": "franken",
+   "name": "FrankenVerter",
+   "face": "radio",
+   "page": "#0b0c0e",
+   "vars": {
+    "--case": "#0f1113",
+    "--deck": "#0b0c0e",
+    "--key": "#202327",
+    "--ink": "#fb923c",
+    "--fn": "#2dd4bf",
+    "--trim": "#f97316",
+    "--mark": "#fb923c",
+    "--model": "#fb923c",
+    "--glass": "#000000"
+   }
+  },
+  {
+   "id": "franken-real",
+   "name": "FrankenVerter colours",
+   "face": "radio",
+   "vars": {
+    "--case": "#17191c",
+    "--deck": "#101214",
+    "--key": "#1a1d21",
+    "--ink": "#fb923c",
+    "--fn": "#2dd4bf",
+    "--trim": "#f97316",
+    "--mark": "#2dd4bf",
+    "--model": "#f97316"
+   }
+  },
+  {
+   "id": "night",
+   "name": "Nightred",
+   "face": "radio",
+   "page": "#050202",
+   "vars": {
+    "--case": "#140c0c",
+    "--deck": "#0d0808",
+    "--key": "#170c0c",
+    "--ink": "#e5383b",
+    "--fn": "#a4161a",
+    "--trim": "#660708",
+    "--mark": "#e5383b",
+    "--model": "#ba181b",
+    "--glass": "#050202"
+   }
+  },
+  {
+   "id": "olive",
+   "name": "Olive",
+   "face": "radio",
+   "vars": {
+    "--case": "#4b5239",
+    "--deck": "#33382a",
+    "--key": "#22251c",
+    "--ink": "#f1efdc",
+    "--fn": "#e0b04a",
+    "--trim": "#8c8a63",
+    "--mark": "#e0b04a",
+    "--model": "#d9d6b0"
+   }
+  },
+  {
+   "id": "sand",
+   "name": "Sand",
+   "face": "radio",
+   "vars": {
+    "--case": "#b39a72",
+    "--deck": "#7e6a4b",
+    "--key": "#3a3226",
+    "--ink": "#fff7e6",
+    "--fn": "#ffc861",
+    "--trim": "#5c4d36",
+    "--mark": "#c8431f",
+    "--model": "#f6e7c8"
+   }
+  },
+  {
+   "id": "arctic",
+   "name": "Arcticwhite",
+   "face": "radio",
+   "vars": {
+    "--case": "#d3d7db",
+    "--deck": "#b4bac0",
+    "--key": "#f1f3f5",
+    "--ink": "#1b1f24",
+    "--fn": "#1769aa",
+    "--trim": "#7d8790",
+    "--mark": "#d8372a",
+    "--model": "#dfe5ea"
+   }
+  },
+  {
+   "id": "hiviz",
+   "name": "Rescueorange",
+   "face": "radio",
+   "vars": {
+    "--case": "#d9591c",
+    "--deck": "#2a2523",
+    "--key": "#171514",
+    "--ink": "#ffffff",
+    "--fn": "#ffb347",
+    "--trim": "#d9591c",
+    "--mark": "#ffffff",
+    "--model": "#ffb347"
+   }
+  }
+ ]
+}

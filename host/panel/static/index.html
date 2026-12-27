@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en" data-radio="ic705">
+<head>
+<meta charset="utf-8">
+<title>IC-705 emulator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/panel.css">
+</head>
+<body>
+<header class="bar">
+  <span class="title">IC-705 emulator</span>
+  <select id="image" title="Flash image (made from your own update file)"></select>
+  <button id="run" class="tool">Start</button>
+  <button id="reset" class="tool" title="Factory settings: blank this image's settings EEPROM">Fresh settings</button>
+  <button id="delete" class="tool" title="Delete this imported image and its settings">Delete</button>
+  <button id="import-open" class="tool" title="Import your own Icom IC-705 firmware update file (.dat)">Import&hellip;</button>
+  <span class="sep"></span>
+  <select id="theme" title="How the radio looks"></select>
+  <button id="theme-edit" class="tool" title="Choose your own colours">Colours</button>
+  <span id="status" class="status">off</span>
+</header>
+<div id="theme-colors" class="theme-colors hidden" aria-label="Your own colours"></div>
+
+<main id="radio" class="radio" aria-label="Radio"></main>
+<div class="acc" id="acc">Microphone keys:</div>
+
+<section id="import" class="import hidden" aria-label="Import your IC-705 firmware update file">
+  <div class="import-box">
+    <h2>Import your IC-705 firmware update file</h2>
+    <p>The emulator runs the radio's own firmware, and it comes from <b>your own copy</b> of Icom's firmware update
+      file for the IC-705 (for example <code>705E140.dat</code>, which Icom publishes for owners of the radio). This
+      program contains nothing from Icom and never downloads anything.</p>
+    <p>The file is read on this computer only: it is checked, decoded into a flash image in your data folder, and
+      the radio starts from it with factory settings. The first start takes several minutes: the emulated radio runs
+      slower than the real one.</p>
+    <p class="fine">Not affiliated with, endorsed by or sponsored by Icom Inc. Use at your own risk.</p>
+    <div class="import-row">
+      <input id="import-file" type="file" accept=".dat">
+      <button id="import-go" class="tool" disabled>Import</button>
+      <button id="import-close" class="tool">Close</button>
+    </div>
+    <div id="import-error" class="import-error hidden" role="alert"></div>
+  </div>
+</section>
+
+<footer class="help">
+  Screen: click or drag = touch. Knobs: wheel or drag up/down to turn, click to push. Main dial: wheel or drag round.
+  Keys: press = down, release = up; hold for a long press. Not affiliated with Icom.
+</footer>
+<script src="/static/panel.js"></script>
+</body>
+</html>

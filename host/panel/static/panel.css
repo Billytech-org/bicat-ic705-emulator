@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: MIT */
+/* IC-705 panel page (from the TH-D74 panel's look). The radio is the drawing from /art/faces/ic705.json with keys, LCD and labels placed on it
+   in percent of the art size, so it scales with the window. Override anything in host/panel/art/theme.css. */
+:root {
+  --ink: #08090b;
+  --bar: #0e1013;
+  --edge: #22272e;
+  --key: #171a1f;
+  --text: #d7dee7;
+  --dim: #7d8a99;
+  --teal: #2dd4bf;
+  --orange: #f97316;
+  --red: #f87171;
+  --label: #e6ebf1;
+  --sub: #f97316;
+  --small: #d08a5c;
+  --letters: #c98a60;
+  --press: #2dd4bf;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: radial-gradient(ellipse at 50% 30%, #15181d 0, var(--ink) 70%) fixed;
+             color: var(--text); }
+body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+button { font: inherit; color: inherit; }
+
+.bar { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px;
+       border-bottom: 1px solid var(--edge); background: var(--bar); }
+.bar .title { font-weight: 700; letter-spacing: .04em; margin-right: auto; color: var(--orange); }
+.bar select, .tool { background: var(--key); border: 1px solid var(--edge); border-radius: 6px;
+                     padding: 5px 10px; color: var(--text); cursor: pointer; }
+.tool:hover:not(:disabled) { border-color: var(--teal); }
+.tool:disabled { opacity: .45; cursor: default; }
+.tool.on { border-color: var(--teal); color: var(--teal); }
+#mic.on { border-color: var(--red); color: var(--red); }
+.sep { width: 1px; height: 22px; background: var(--edge); margin: 0 4px; }
+#gain { width: 90px; accent-color: var(--teal); }
+.level { --level: 0; width: 46px; height: 8px; border-radius: 4px; background: #1b1f25; overflow: hidden;
+         position: relative; }
+.level::after { content: ""; position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--level));
+                background: linear-gradient(90deg, var(--teal), var(--orange)); }
+.status { min-width: 11em; text-align: right; color: var(--dim); font-size: 13px; }
+.status.ready { color: var(--teal); }
+.status.tx { color: var(--red); }
+
+.radio { width: 100%; display: flex; justify-content: center; padding: 10px 8px 0; }
+.skin { --skin-w: 600px; position: relative; width: var(--skin-w);
+        aspect-ratio: var(--art-w) / var(--art-h); user-select: none; -webkit-user-select: none; }
+.skin > .art { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.skin > .art > svg { width: 100%; height: 100%; display: block; }
+.theme-colors { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 8px 14px; font-size: 13px; color: var(--dim); }
+.theme-colors.hidden { display: none; }
+.theme-colors label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.theme-colors input { width: 30px; height: 24px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: none; cursor: pointer; }
+.skin[data-art="missing"] { background: #121417; border-radius: 6%; }
+
+.lcd-frame { position: absolute; background: #000; }
+#lcd { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+           background: rgba(8, 9, 11, .84); color: var(--teal); font-size: calc(16 / 600 * var(--skin-w));
+           text-align: center; padding: 6%; white-space: pre-line; }
+.overlay.hidden { display: none; }
+
+.label { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; pointer-events: none;
+         color: var(--label); text-shadow: 0 0 6px rgba(0, 0, 0, .8); }
+
+/* Keys are transparent hot spots over the art's key caps; the page draws the label and the press state. */
+.key { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
+       gap: 0; padding: 0; background: transparent; border: 0; border-radius: 10px; cursor: pointer;
+       color: var(--label); line-height: 1.05; touch-action: none; transition: box-shadow .06s, background .06s; }
+.key .k-label { font-weight: 700; letter-spacing: .02em; }
+.key .k-small { font-weight: 600; color: var(--small); letter-spacing: .06em; margin-bottom: .15em; }
+.key .k-sub { font-weight: 700; color: var(--sub); letter-spacing: .06em; }
+.key .k-letters { font-weight: 600; color: var(--letters); letter-spacing: .08em; }
+/* keypad key: digit + letters at left, second function above the main function at right */
+.key.pad { flex-direction: row; justify-content: space-between; padding: 0 calc(14 / 600 * var(--skin-w)); }
+.key.pad .pad-d, .key.pad .pad-f { display: flex; flex-direction: column; justify-content: center; }
+.key.pad .pad-d { align-items: flex-start; }
+.key.pad .pad-f { align-items: flex-end; }
+.key.pad .k-label { line-height: 1; }
+.key:hover { box-shadow: inset 0 0 0 1px rgba(45, 212, 191, .45); }
+.key:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.key.held { background: color-mix(in srgb, var(--press) 22%, transparent);
+            box-shadow: inset 0 0 0 2px var(--press), 0 0 14px color-mix(in srgb, var(--press) 55%, transparent); }
+.key.shape-round { border-radius: 50%; }
+.key.shape-arrow { color: #aeb7c2; }
+.key.shape-side { border-radius: 10px; }
+.key.shape-side .k-label { writing-mode: vertical-rl; letter-spacing: .12em; }
+.key[data-key="PTT"].held { --press: var(--red); }
+.key[data-key="POWER"] .k-label { writing-mode: horizontal-tb; }
+.led { position: absolute; border-radius: 50%; pointer-events: none; transition: background .08s, box-shadow .08s; }
+.led.tx { background: #ff3b3b; box-shadow: 0 0 6px 2px rgba(255, 59, 59, .7); }
+
+.knob { position: absolute; cursor: ns-resize; border-radius: 12px; touch-action: none; display: flex;
+        align-items: center; justify-content: flex-end; }
+.knob:hover, .knob.held, .knob:focus-visible { box-shadow: inset 0 0 0 1px rgba(45, 212, 191, .6); outline: none; }
+.encoder { position: absolute; cursor: ew-resize; border-radius: 10px; touch-action: none; }
+.encoder:hover, .encoder.held, .encoder:focus-visible { box-shadow: inset 0 0 0 1px rgba(45, 212, 191, .6); outline: none; }
+.knob-val { transform: translateX(150%); color: var(--teal); font-weight: 700; opacity: .85; }
+
+.help { color: var(--dim); font-size: 12px; padding: 10px 18px 12px; max-width: 760px; text-align: center;
+        line-height: 1.5; }
+
+/* IC-705: the screen is a touch panel; knobs turn with wheel or drag; the main dial turns round */
+#lcd { cursor: crosshair; image-rendering: auto; }
+.turn { position: absolute; border-radius: 50%; touch-action: none; cursor: grab; }
+.turn:hover, .turn.held, .turn:focus-visible { box-shadow: 0 0 0 2px rgba(45, 212, 191, .55); outline: none; }
+.turn .mark { position: absolute; inset: 0; transform: rotate(var(--a, 0deg)); pointer-events: none; }
+.turn .mark::after { content: ""; position: absolute; left: calc(50% - 2px); top: 7%; width: 4px; height: 18%;
+                     border-radius: 2px; background: var(--mark, #f2f2f2); opacity: .9; }
+.turn.dial .mark::after { width: 13%; height: 13%; left: 43.5%; top: 21%; border-radius: 50%; opacity: 1;
+                          background: radial-gradient(circle at 60% 65%, #4a4e54, #141618 70%);
+                          box-shadow: inset 0 3px 6px #000c, 0 1px 0 #ffffff22; }
+.acc { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 8px 14px 0; color: var(--dim);
+       font-size: 13px; }
+/* Import page (first run, or Import... in the tool bar) */
+.import { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+          background: rgba(8, 9, 11, .9); z-index: 10; }
+.import.hidden { display: none; }
+.import-box { max-width: 620px; margin: 16px; padding: 18px 22px; background: var(--bar); border: 1px solid var(--edge);
+              border-radius: 10px; line-height: 1.45; }
+.import-box h2 { margin: 0 0 8px; color: var(--orange); font-size: 20px; }
+.import-box code { color: var(--teal); }
+.import-box .fine { color: var(--dim); font-size: 13px; }
+.import-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.import-log { min-height: 3em; max-height: 14em; overflow: auto; margin: 12px 0 0; padding: 8px; font-size: 12px;
+              background: #0a0c0f; border: 1px solid var(--edge); border-radius: 6px; white-space: pre-wrap; }
+.import-log.bad { color: var(--red); }
+.import-log.good { color: var(--teal); }
+.import-progress.hidden, .import-error.hidden { display: none; }
+.import-kind { margin: 12px 0 4px; color: var(--teal); font-weight: 600; min-height: 1.2em; }
+.import-steps { list-style: none; margin: 6px 0; padding: 0; }
+.import-steps li { padding: 2px 0 2px 26px; position: relative; color: var(--dim); }
+.import-steps li::before { content: "\25CB"; position: absolute; left: 4px; }
+.import-steps li.done { color: inherit; }
+.import-steps li.done::before { content: "\2713"; color: var(--teal); }
+.import-steps li.active { color: var(--orange); font-weight: 600; }
+.import-steps li.active::before { content: ""; left: 3px; top: 6px; width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid var(--orange); border-right-color: transparent; animation: spin .8s linear infinite; }
+.import-steps li.failed { color: var(--red); }
+.import-steps li.failed::before { content: "\2717"; color: var(--red); }
+.import-steps li .t { color: var(--dim); font-weight: 400; margin-left: 6px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.bar-outer { height: 8px; margin: 8px 0 4px; background: #0a0c0f; border: 1px solid var(--edge); border-radius: 4px;
+             overflow: hidden; }
+.bar-inner { height: 100%; width: 0; background: var(--orange); transition: width .4s linear; }
+.import-note { color: var(--dim); font-size: 13px; min-height: 1.2em; }
+.import-error { margin: 12px 0 0; padding: 8px 10px; color: var(--red); border: 1px solid var(--red);
+                border-radius: 6px; background: rgba(255, 60, 60, .08); }
+.import-details { margin-top: 10px; color: var(--dim); font-size: 13px; }
+.import-details .import-log { margin-top: 6px; }

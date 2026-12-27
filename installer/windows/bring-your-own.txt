@@ -1,0 +1,17 @@
+Bring your own Icom firmware file
+=================================
+
+This installer contains NOTHING from Icom: no firmware, no update file, no artwork, no fonts and no manuals. The emulator runs the radio's own firmware, and that firmware comes from YOUR OWN copy of Icom's firmware update file for the IC-705 (for example 705E140.dat), which you download yourself from Icom's firmware download page, where Icom publishes it for owners of the radio. Icom's terms apply to that file.
+
+After installation the emulator asks for that file ("Import Icom firmware file" in the Start menu does the same). It is read on this computer only: the importer checks it (header, digest, start code), decodes the firmware into a flash image in your data folder (%LOCALAPPDATA%\ic705-emulator), together with the radio's settings memory, and starts it. Nothing is sent anywhere. Never share the images made from it.
+
+Not affiliated
+--------------
+Icom and IC-705 are trademarks of Icom Inc., used only to name the radio this software emulates.
+This project is not affiliated with, endorsed by or sponsored by Icom Inc.
+
+Use at your own risk
+--------------------
+This is pre-release software provided "as is", without warranty of any kind (see the licence on the
+previous page). The emulated radio runs much slower than the real one: the first screen takes several
+minutes. The emulator never talks to a real radio; it does not flash, read or change one.
