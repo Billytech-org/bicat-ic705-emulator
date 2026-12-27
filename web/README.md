@@ -9,6 +9,10 @@ the QEMU device API the machine sources use (the "shim"), one JS worker + base64
 | Path | What |
 |---|---|
 | `core/armv7.c`, `core/armv7.h` | our own Cortex-A9 (ARMv7-A) interpreter, grown from the TH-D7x ARM926EJ-S interpreter |
+| `shim/` | the single-threaded QEMU device API of the TH-D7x web engine (same owner, GPL-2.0-or-later, copied at thd7x-emu-web c1f3945), extended for this machine: ptimer, abs/button input, BCD, exit notifiers, `uintNN_ptr` properties, Linux key codes |
+| `shim/shim_ptimer.c`, `shim/include/hw/core/ptimer.h` | QEMU v11.1.1's ptimer (LGPL, CodeSourcery), copied with the vmstate and Clock parts removed, run as under `-icount` |
+| `tests/cpu/` | a CPU test program (ARM, Thumb-2, IT blocks, v6/v7 media, exclusives, VFP), run on QEMU's Cortex-A9 and on our interpreter (`run_core.c`); outputs must be identical |
+| `tests/replay/` | lock-step against QEMU on the real firmware without device models: `rec_plugin.c` (QEMU plugin: PC of every instruction, value of every I/O load) and `replay.c` (runs our interpreter, answers I/O loads from the recording, raises the IRQ where QEMU took one, stops at the first different PC) |
 
 GPL-2.0-or-later (`LICENSES/GPL-2.0-or-later.txt`), like the TH-D7x interpreter it grew from and the QEMU API it will be
 built against. Nothing from Icom is in here.
@@ -38,5 +42,25 @@ no NEON. SRS/RFE run once per interrupt (0.85 M in boot).
   hints (WFE/WFI/SEV halt the CPU until an interrupt), LDREX/STREX (B/H/D), CLREX, DMB/DSB/ISB, CPS, SETEND, SRS/RFE,
   MLS, UMAAL, UBFX/SBFX, BFI/BFC, SXT*/UXT*(A), REV/REV16/REVSH/RBIT, SSAT/USAT, SEL, PKH, USAD8, SMUAD/SMLAD family,
   SMMUL family; ARMv7 ALU writes to PC interwork.
-* Not yet: Thumb-2 32-bit instructions and IT blocks, VFP (UNDEFINED for now), CPSR.E big-endian data, parallel add/sub.
-* Not yet: the shim, the GIC, the engine, the worker. No lock-step test yet.
+* Thumb-2 (all 32-bit groups but coprocessor-2 and Advanced SIMD), IT blocks (16-bit ops don't set flags inside),
+  CBZ/CBNZ, TBB/TBH, VFPv3 scalar (arithmetic, VMOV/VMRS/VMSR, VLDR/VSTR/VLDM, conversions incl. fixed point and half).
+* Not yet: CPSR.E big-endian data, parallel add/sub (SADD16 ...), NEON, VFP exception flags beyond IOC/IXC/IDC.
+
+## Tests and numbers (iteration 11)
+
+* `tests/cpu`: 126 of 126 result words identical to QEMU's Cortex-A9 (`build.sh OUT QEMU`, then `run_core OUT/cputest.bin`).
+* `tests/replay`, stock E140 image, `-icount shift=2`: the first 300,000,000 firmware instructions in lock-step with
+  QEMU, 10,924 IRQs taken at the same instructions, no divergence (the firmware's lazy VFP enable, an UNDEFINED VMOV
+  at the same PC in both, included). Recording 1.26 GB for 300 M instructions.
+* Speed of the interpreter (replay runner, one instruction per call, this busy host): native 28-31 M instructions/s,
+  WebAssembly (zig 0.13 `wasm32-wasi -O2`, Node 26 WASI) 95.3 M in 4.4 s = 21-22 M instructions/s.
+* What real time needs (QEMU instruction counts): ~2.1 G instructions from power-on to the first main screen
+  (0.47 G of them are NOP delay loops), ~40-50 M instructions per emulated second on the main screen. At 22 M/s:
+  first screen in ~95 s, main screen at ~0.45-0.55x real time before any optimisation.
+
+## Shim status
+
+`gcc -fsyntax-only -DTHD7X_LITE -Ishim/include -I../qemu-machine/src` on the 25 machine sources: 20 compile; open:
+`riic.c` (needs an AT24C EEPROM model), `sdhi.c` (SDBusClass.set_inserted), `usb_rza1.c` (a debug line reads the
+CPU's LR through `target/arm/cpu.h`), `scif.c`'s pointer input, and `rz_a1h.c` (the QEMU machine itself; the web
+engine gets its own small machine file and its own GIC-390).
