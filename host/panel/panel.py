@@ -223,7 +223,7 @@ class Radio:
         self.lock = threading.RLock()
         self.mask, self.frame, self.seq, self.t0, self.lit_since = 0, None, 0, 0.0, None
         self.frame_cond = threading.Condition()
-        self.error = ""
+        self.error, self.step, self.speed = "", "", None
 
     def images(self):
         d = self.data / "images"
@@ -278,13 +278,64 @@ class Radio:
                     time.sleep(0.05)
                 self.mon = Monitor(sock)
             self.image, self.phase, self.t0, self.mask, self.lit_since, self.error = image, "booting", time.time(), 0, None, ""
+            self.speed = None
+            self.step = "power key"
             self.hmp("qom-set /machine/gpio pin 3.9=1")         # hold POWER 2 s, as on the radio
-            threading.Timer(2.0, self._power_up).start()
+            threading.Thread(target=self._power_on, args=(self.proc,), daemon=True).start()
             threading.Thread(target=self._grabber, args=(self.proc,), daemon=True).start()
 
-    def _power_up(self):
+    def _usb(self, c):
+        self.hmp(f"qom-set /machine/usb0 host {c}")
+        time.sleep(0.4)
+        return self.hmp("qom-get /machine/usb0 host")
+
+    def _ctl_done(self, limit):
+        t = time.time()
+        while time.time() - t < limit:
+            if re.search(r"ctsq=0", self.hmp("qom-get /machine/usb0 host")):
+                return True
+            time.sleep(0.3)
+        return False
+
+    def _power_on(self, proc):
+        """The radio's power-up as the emulator's own host tools do it (usbhost.py BOOT1): the power key brings the
+        firmware to standby; once its USB device is up, a USB host enumerates it, opens the CI-V port and sends
+        CI-V 18 01 (power on), which the radio confirms with FB. Times are wall-clock and generous: the emulated
+        radio runs at a fraction of real time."""
         try:
+            time.sleep(2)
             self.hmp("qom-set /machine/gpio pin 3.9=0")
+            self.step = "starting the firmware"
+            t = time.time()
+            while self.proc is proc and time.time() - t < 1800:
+                m = re.search(r":\s*0x([0-9a-fA-F]+)", self.hmp("xp /1xh 0xe8010030"))
+                if m and int(m.group(1), 16):
+                    break
+                time.sleep(1)
+            else:
+                return
+            self.step = "USB link"
+            for n in range(3):
+                if self.proc is not proc:
+                    return
+                self._usb("attach"); time.sleep(1); self._usb("reset"); time.sleep(1)
+                for c in ["setup 80 06 0100 0000 0040", "in 0", "status", "setup 00 05 0007 0000 0000",
+                          "setup 80 06 0200 0000 00ff", "in 0", "in 0", "in 0", "status", "setup 00 09 0001 0000 0000"]:
+                    self._usb(c); time.sleep(0.6)
+                self._ctl_done(30)
+                for itf in ("0000", "0002"):
+                    self._usb(f"setup 21 20 0000 {itf} 0007"); time.sleep(0.6)
+                    self._usb("out 0 00c20100000008"); time.sleep(0.6); self._usb("status"); self._ctl_done(20)
+                    self._usb(f"setup 21 22 0003 {itf} 0000"); time.sleep(0.6); self._ctl_done(20)
+                self.step = "power on (CI-V 18 01)"
+                for _ in range(4):
+                    self._usb("out 1 fefea4e01801fd"); time.sleep(3)
+                    if "fbfd" in self._usb("in 2"):
+                        self.step = "drawing the first screen"
+                        log(f"power on confirmed after {time.time() - self.t0:.0f} s")
+                        return
+                log(f"power on: no answer (try {n + 1})")
+            self.step = "the radio did not answer the power-on command"
         except OSError:
             pass
 
@@ -350,9 +401,16 @@ class Radio:
     def _grabber(self, proc):
         """The screen, 4 times a second, by HMP screendump (PPM) into the run folder."""
         ppm = self.data / "run" / "screen.ppm"
+        last_vt = None
         while self.proc is proc and proc.poll() is None:
             t = time.time()
             try:
+                if last_vt is None or t - last_vt[1] >= 5:        # speed = virtual time / wall time, over 5 s
+                    v = self.hmp("qom-get /machine/mtu2 vt-ns").strip()
+                    if v.isdigit():
+                        if last_vt:
+                            self.speed = round((int(v) - last_vt[0]) / 1e9 / (t - last_vt[1]), 3)
+                        last_vt = (int(v), t)
                 self.hmp(f"screendump {ppm}")
                 raw = ppm.read_bytes()
                 parts = raw.split(b"\n", 3)
@@ -375,10 +433,10 @@ class Radio:
             self.phase, self.error = "off", "the emulator stopped (see run/qemu.log in the data folder)"
 
     def state(self):
-        speed = None
+        speed = self.speed if self.running() else None
         return {"phase": self.phase if self.running() or self.phase == "off" else "off", "image": self.image,
                 "images": self.images(), "seq": self.seq, "error": self.error, "version": VERSION,
-                "platform": sys.platform, "radio": "ic705", "elapsed": round(time.time() - self.t0, 1) if self.running() else 0,
+                "platform": sys.platform, "radio": "ic705", "step": self.step if self.running() else "", "elapsed": round(time.time() - self.t0, 1) if self.running() else 0,
                 "speed": speed}
 
 
@@ -503,7 +561,7 @@ def make_handler(radio, presence):
                     image, version = radio.import_file(name, raw)
                 except ic705_flash.Refused as x:
                     return self._json({"error": f"Not imported: {x}."}, 400)
-                return self._json({"ok": True, "image": image, "version": version, **radio.state()})
+                return self._json({**radio.state(), "ok": True, "image": image, "version": version})
             if n > 4096:
                 return self._json({"error": "too large"}, 413)
             try:

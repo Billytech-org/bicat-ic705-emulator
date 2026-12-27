@@ -185,10 +185,15 @@
     runBtn.textContent = s.phase === "off" ? "Start" : "Stop";
     runBtn.disabled = s.phase === "off" && !(s.images || []).length;
     const mins = s.elapsed ? ` ${Math.floor(s.elapsed / 60)}:${String(Math.floor(s.elapsed % 60)).padStart(2, "0")}` : "";
-    status.textContent = s.error ? s.error : s.phase === "off" ? "off" : s.phase === "booting" ? `starting${mins}` : `on${mins}`;
+    const spd = s.speed ? ` \u00b7 ${s.speed.toFixed(2)}x real time` : "";
+    status.textContent = s.error ? s.error : s.phase === "off" ? "off"
+      : s.phase === "booting" ? `starting${mins}: ${s.step || ""}${spd}` : `on${mins}${spd}`;
     status.className = "status" + (s.phase === "on" ? " ready" : "");
     if (s.phase === "off") { overlay.classList.remove("hidden"); overlayText.textContent = s.error || "off\npress Start"; }
-    else if (seq < 0) { overlay.classList.remove("hidden"); overlayText.textContent = "starting the radio\nthe first screen takes a few minutes"; }
+    else if (s.phase === "booting" && overlay.dataset.lit !== "1") {
+      overlay.classList.remove("hidden");
+      overlayText.textContent = `starting the radio${mins}\n${s.step || ""}\nthe first screen takes several minutes`;
+    }
   }
   async function poll() {
     try { show(await (await fetch("/api/state")).json()); } catch (e) { status.textContent = "panel server not reachable"; }
@@ -208,7 +213,10 @@
           ctx.putImageData(img, 0, 0);
           seq = +r.headers.get("X-Seq");
           lcd.dataset.seq = seq;
-          if (state.phase !== "off") overlay.classList.add("hidden");
+          let lit = 0;
+          for (let i = 0; i < rgb.length; i += 3 * 17) if (rgb[i] + rgb[i + 1] + rgb[i + 2] > 120) lit++;
+          if (lit > 300) overlay.dataset.lit = "1";
+          if (state.phase !== "off" && overlay.dataset.lit === "1") overlay.classList.add("hidden");
         } else if (r.status !== 204) {
           await new Promise((ok) => setTimeout(ok, 1000));
         }
@@ -218,9 +226,9 @@
 
   // ------------------------------------------------------------- tool bar and import
   runBtn.addEventListener("click", () => {
-    if (state.phase === "off") { seq = -1; post("/api/start", { image: imageSel.value }); } else post("/api/stop");
+    if (state.phase === "off") { seq = -1; overlay.dataset.lit = ""; post("/api/start", { image: imageSel.value }); } else post("/api/stop");
   });
-  imageSel.addEventListener("change", () => { if (state.phase !== "off") { seq = -1; post("/api/start", { image: imageSel.value }); } });
+  imageSel.addEventListener("change", () => { if (state.phase !== "off") { seq = -1; overlay.dataset.lit = ""; post("/api/start", { image: imageSel.value }); } });
   $("reset").addEventListener("click", () => {
     if (imageSel.value && confirm(`Factory settings for ${imageSel.value}? Its saved settings are lost.`)) post("/api/reset", { image: imageSel.value });
   });
@@ -241,7 +249,7 @@
       show(r);
       imageSel.value = r.image;
       $("import").classList.add("hidden");
-      seq = -1; post("/api/start", { image: r.image });
+      seq = -1; overlay.dataset.lit = ""; post("/api/start", { image: r.image });
     } catch (e) {
       impErr.textContent = e.message; impErr.classList.remove("hidden");
     }

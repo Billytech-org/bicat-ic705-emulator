@@ -44,7 +44,7 @@ THEMES = [
               "--trim": "#5c4d36", "--mark": "#c8431f", "--model": "#f6e7c8"}},
     {"id": "arctic", "name": "Arcticwhite", "face": "radio",
      "vars": {"--case": "#d3d7db", "--deck": "#b4bac0", "--key": "#f1f3f5", "--ink": "#1b1f24", "--fn": "#1769aa",
-              "--trim": "#7d8790", "--mark": "#d8372a", "--model": "#dfe5ea"}},
+              "--trim": "#7d8790", "--mark": "#d8372a", "--model": "#2b3138"}},
     {"id": "hiviz", "name": "Rescueorange", "face": "radio",
      "vars": {"--case": "#d9591c", "--deck": "#2a2523", "--key": "#171514", "--ink": "#ffffff", "--fn": "#ffb347",
               "--trim": "#d9591c", "--mark": "#ffffff", "--model": "#ffb347"}},
