@@ -376,10 +376,13 @@ void arm_set_fiq(ArmCpu *c, int level) { c->fiq_line = level; c->pending = 1; }
 
 static void undef(ArmCpu *c, uint32_t insn)
 {
-    uint32_t next = g_npc;      /* LR_und = the next instruction: +4 ARM and Thumb-2, +2 16-bit Thumb */
+    /* LR_und = address + 4 in ARM state, address + 2 in Thumb state for 16- AND 32-bit instructions (ARMv7
+     * TakeUndefInstrException: PC-2 with PC = address+4; QEMU: offset 2 from pc_curr). The firmware's lazy-VFP
+     * handler resumes at LR-2; +4 for Thumb-2 resumed mid-instruction and hung the lite boot at 13 s. */
+    uint32_t lr = g_pc + ((c->cpsr & CPSR_T) ? 2 : 4);
     if (c->undef_hook)
         c->undef_hook(c, insn, g_pc);
-    take_exception(c, ARM_MODE_UND, 0x04, next, 0);
+    take_exception(c, ARM_MODE_UND, 0x04, lr, 0);
 }
 
 /* ---------------------------------------------------------------- helpers */
