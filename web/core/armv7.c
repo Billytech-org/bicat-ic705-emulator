@@ -1275,6 +1275,496 @@ static void exec_arm(ArmCpu *c, uint32_t insn)
     }
 }
 
+/* ---------------------------------------------------------------- Thumb-2 (32-bit encodings) */
+
+static int g_sf = 1;            /* 16-bit Thumb data processing sets flags (0 inside an IT block) */
+
+static inline int in_it(ArmCpu *c) { return (c->cpsr & CPSR_IT) != 0; }
+
+static inline unsigned it_state(uint32_t cpsr) { return ((cpsr >> 25) & 3) | ((cpsr >> 8) & 0xfc); }
+
+static inline uint32_t it_set(uint32_t cpsr, unsigned it)
+{
+    return (cpsr & ~CPSR_IT) | ((it & 3) << 25) | ((it & 0xfc) << 8);
+}
+
+static void it_advance(ArmCpu *c)
+{
+    unsigned it = it_state(c->cpsr);
+    if ((it & 7) == 0) it = 0;
+    else it = (it & 0xe0) | ((it << 1) & 0x1f);
+    c->cpsr = it_set(c->cpsr, it);
+}
+
+static uint32_t t_expand_imm(ArmCpu *c, uint32_t i12, int *co)
+{
+    uint32_t b = i12 & 0xff;
+    *co = (c->cpsr >> 29) & 1;
+    if (!(i12 & 0xc00)) {
+        switch ((i12 >> 8) & 3) {
+        case 0: return b;
+        case 1: return b | (b << 16);
+        case 2: return (b << 8) | (b << 24);
+        default: return b | (b << 8) | (b << 16) | (b << 24);
+        }
+    }
+    b = ror32(0x80 | (i12 & 0x7f), (i12 >> 7) & 31);
+    *co = b >> 31;
+    return b;
+}
+
+/* Thumb-2 data processing (modified immediate and shifted register) on operand b */
+static void t_dp(ArmCpu *c, uint32_t insn, unsigned op, int s, int rn, int rd, uint32_t b, int co)
+{
+    uint32_t a = rn == 15 ? 0 : c->r[rn];
+    switch (op) {
+    case 0x0: if (rd == 15 && s) dp(c, 0x8, 1, 0, a, b, co); else dp(c, 0x0, s, rd, a, b, co); return;   /* AND/TST */
+    case 0x1: dp(c, 0xE, s, rd, a, b, co); return;                                                        /* BIC */
+    case 0x2: if (rn == 15) dp(c, 0xD, s, rd, 0, b, co); else dp(c, 0xC, s, rd, a, b, co); return;      /* ORR/MOV */
+    case 0x3: if (rn == 15) dp(c, 0xF, s, rd, 0, b, co); else dp(c, 0xC, s, rd, a, ~b, co); return;     /* ORN/MVN */
+    case 0x4: if (rd == 15 && s) dp(c, 0x9, 1, 0, a, b, co); else dp(c, 0x1, s, rd, a, b, co); return;   /* EOR/TEQ */
+    case 0x8: if (rd == 15 && s) dp(c, 0xB, 1, 0, a, b, co); else dp(c, 0x4, s, rd, a, b, co); return;   /* ADD/CMN */
+    case 0xA: dp(c, 0x5, s, rd, a, b, co); return;
+    case 0xB: dp(c, 0x6, s, rd, a, b, co); return;
+    case 0xD: if (rd == 15 && s) dp(c, 0xA, 1, 0, a, b, co); else dp(c, 0x2, s, rd, a, b, co); return;   /* SUB/CMP */
+    case 0xE: dp(c, 0x3, s, rd, a, b, co); return;                                                        /* RSB */
+    default: undef(c, insn); return;
+    }
+}
+
+static void t_ldst_single(ArmCpu *c, uint32_t insn)
+{
+    unsigned hw1 = insn >> 16, hw2 = insn & 0xffff;
+    int rn = hw1 & 15, rt = hw2 >> 12, size = (hw1 >> 5) & 3, sgn = (hw1 >> 8) & 1, l = (hw1 >> 4) & 1;
+    int user = is_user(c), wback = 0, bytes = 1 << size;
+    uint32_t a, wbv = 0, base, v;
+    if (size == 3 || (sgn && (!l || size == 2))) { undef(c, insn); return; }
+    if (rn == 15) {                                           /* literal */
+        uint32_t off = hw2 & 0xfff;
+        if (!l) { undef(c, insn); return; }
+        base = (g_pc + 4) & ~3u;
+        a = (hw1 & 0x80) ? base + off : base - off;
+    } else if (hw1 & 0x80) {                                  /* imm12 */
+        a = c->r[rn] + (hw2 & 0xfff);
+    } else if ((hw2 & 0x0fc0) == 0) {                         /* register, LSL #0-3 */
+        a = c->r[rn] + (c->r[hw2 & 15] << ((hw2 >> 4) & 3));
+    } else if ((hw2 & 0x0f00) == 0x0e00) {                    /* unprivileged */
+        a = c->r[rn] + (hw2 & 0xff);
+        user = 1;
+    } else if (hw2 & 0x0800) {                                /* imm8, P U W */
+        uint32_t off = hw2 & 0xff;
+        base = c->r[rn];
+        wbv = (hw2 & 0x200) ? base + off : base - off;
+        a = (hw2 & 0x400) ? wbv : base;
+        wback = (hw2 & 0x100) != 0;
+        if (!(hw2 & 0x400) && !wback) { undef(c, insn); return; }
+    } else {
+        undef(c, insn);
+        return;
+    }
+    if (l) {
+        if (rt == 15 && size < 2) return;                     /* PLD/PLI */
+        if (size == 2) v = ld32(c, a, user);
+        else {
+            v = rd(c, a, bytes, user);
+            if (sgn) v = size ? (uint32_t)(int16_t)v : (uint32_t)(int8_t)v;
+        }
+        if (c->exc) return;
+        if (wback) c->r[rn] = wbv;
+        setr_load(c, rt, v);
+    } else {
+        v = c->r[rt];
+        if (size == 2) st32(c, a, v, user);
+        else wr(c, a, v & (size ? 0xffff : 0xff), bytes, user);
+        if (c->exc) return;
+        if (wback) c->r[rn] = wbv;
+    }
+}
+
+static void t_ldst_dual_excl(ArmCpu *c, uint32_t insn)
+{
+    unsigned hw1 = insn >> 16, hw2 = insn & 0xffff;
+    unsigned op1 = (hw1 >> 7) & 3, op2 = (hw1 >> 4) & 3, op3 = (hw2 >> 4) & 15;
+    int rn = hw1 & 15, rt = hw2 >> 12, rt2 = (hw2 >> 8) & 15, rx = hw2 & 15;
+    uint32_t a, hi = 0, v;
+    if (op1 == 0 && op2 == 0) {                               /* STREX */
+        v = strex(c, c->r[rn] + ((hw2 & 0xff) << 2), 4, c->r[rt], 0);
+        if (!c->exc) c->r[rt2] = v;
+        return;
+    }
+    if (op1 == 0 && op2 == 1) {                               /* LDREX */
+        v = ldrex(c, c->r[rn] + ((hw2 & 0xff) << 2), 4, &hi);
+        if (!c->exc) c->r[rt] = v;
+        return;
+    }
+    if (op1 == 1 && op2 == 0) {                               /* STREXB/H/D */
+        int size = op3 == 4 ? 1 : op3 == 5 ? 2 : op3 == 7 ? 8 : 0;
+        if (!size) { undef(c, insn); return; }
+        v = strex(c, c->r[rn], size, c->r[rt], c->r[rt2]);
+        if (!c->exc) c->r[rx] = v;
+        return;
+    }
+    if (op1 == 1 && op2 == 1) {
+        if (op3 == 0 || op3 == 1) {                           /* TBB / TBH */
+            uint32_t base = rn == 15 ? g_pc + 4 : c->r[rn];
+            v = op3 ? rd(c, base + (c->r[rx] << 1), 2, is_user(c)) : rd(c, base + c->r[rx], 1, is_user(c));
+            if (c->exc) return;
+            g_npc = g_pc + 4 + 2 * v;
+            return;
+        }
+        {
+            int size = op3 == 4 ? 1 : op3 == 5 ? 2 : op3 == 7 ? 8 : 0;
+            if (!size) { undef(c, insn); return; }
+            v = ldrex(c, c->r[rn], size, &hi);
+            if (c->exc) return;
+            c->r[rt] = v;
+            if (size == 8) c->r[rt2] = hi;
+            return;
+        }
+    }
+    {                                                         /* LDRD / STRD imm */
+        int p = (hw1 >> 8) & 1, u = (hw1 >> 7) & 1, w = (hw1 >> 5) & 1, l = (hw1 >> 4) & 1;
+        uint32_t off = (hw2 & 0xff) << 2, base = rn == 15 ? (g_pc + 4) & ~3u : c->r[rn];
+        uint32_t wbv = u ? base + off : base - off;
+        a = p ? wbv : base;
+        if (align_fault_f(c, a, 4, 1)) return;
+        if (l) {
+            v = rd(c, a, 4, is_user(c)); if (c->exc) return;
+            hi = rd(c, a + 4, 4, is_user(c)); if (c->exc) return;
+            if (w) c->r[rn] = wbv;
+            c->r[rt] = v;
+            c->r[rt2] = hi;
+        } else {
+            wr(c, a, c->r[rt], 4, is_user(c)); if (c->exc) return;
+            wr(c, a + 4, c->r[rt2], 4, is_user(c)); if (c->exc) return;
+            if (w) c->r[rn] = wbv;
+        }
+    }
+}
+
+static void t_branch_misc(ArmCpu *c, uint32_t insn)
+{
+    unsigned hw1 = insn >> 16, hw2 = insn & 0xffff;
+    unsigned op = (hw1 >> 4) & 0x7f, op1 = (hw2 >> 12) & 7;
+    uint32_t s = (hw1 >> 10) & 1, j1 = (hw2 >> 13) & 1, j2 = (hw2 >> 11) & 1;
+    if (op1 & 5) {                                            /* B T4, BL, BLX */
+        uint32_t i1 = !(j1 ^ s), i2 = !(j2 ^ s);
+        int32_t off = (int32_t)(((s << 24) | (i1 << 23) | (i2 << 22) | ((hw1 & 0x3ff) << 12) | ((hw2 & 0x7ff) << 1)) << 7) >> 7;
+        uint32_t pc = g_pc + 4;
+        if (!(op1 & 4)) { g_npc = pc + off; return; }         /* B */
+        c->r[14] = (g_pc + 4) | 1;
+        if (op1 & 1) { g_npc = pc + off; return; }            /* BL */
+        if (hw2 & 1) { undef(c, insn); return; }
+        c->cpsr &= ~CPSR_T;                                   /* BLX imm */
+        g_npc = (pc & ~3u) + off;
+        return;
+    }
+    if ((op & 0x38) != 0x38) {                                /* B<cond> T3 */
+        int32_t off = (int32_t)(((s << 20) | (j2 << 19) | (j1 << 18) | ((hw1 & 0x3f) << 12) | ((hw2 & 0x7ff) << 1)) << 11) >> 11;
+        if (cond_pass(c->cpsr, (hw1 >> 6) & 15))
+            g_npc = g_pc + 4 + off;
+        return;
+    }
+    switch (op) {
+    case 0x38: case 0x39:                                     /* MSR */
+        msr(c, (((hw1 >> 4) & 1) << 22) | (((hw2 >> 8) & 15) << 16), c->r[hw1 & 15]);
+        return;
+    case 0x3a:                                                /* CPS / hints */
+        if ((hw2 & 0x0700) == 0) { hint(c, hw2 & 0xff); return; }
+        cps(c, (hw2 >> 9) & 3, (hw2 >> 8) & 1, (hw2 >> 5) & 7, hw2 & 0x1f);
+        return;
+    case 0x3b:                                                /* CLREX, DSB, DMB, ISB */
+        switch ((hw2 >> 4) & 15) {
+        case 2: c->excl_addr = ~0u; return;
+        case 4: case 5: return;
+        case 6: c->fetch_tag = 0; return;
+        default: undef(c, insn); return;
+        }
+    case 0x3d:                                                /* SUBS PC, LR, #imm8 */
+        if (is_user(c) || (hw1 & 15) != 14) { undef(c, insn); return; }
+        {
+            uint32_t t = c->r[14] - (hw2 & 0xff);
+            cpsr_write(c, c->spsr);
+            g_npc = t & ((c->cpsr & CPSR_T) ? ~1u : ~3u);
+        }
+        return;
+    case 0x3e: case 0x3f:                                     /* MRS */
+        c->r[(hw2 >> 8) & 15] = (hw1 & 0x10) ? (bank_of(c->cpsr) ? c->spsr : 0) : (c->cpsr & ~(CPSR_IT | CPSR_T));
+        return;
+    default:
+        undef(c, insn);
+        return;
+    }
+}
+
+static void t_plain_imm(ArmCpu *c, uint32_t insn)
+{
+    unsigned hw1 = insn >> 16, hw2 = insn & 0xffff;
+    int rn = hw1 & 15, rd = (hw2 >> 8) & 15;
+    uint32_t i12 = ((hw1 & 0x400) << 1) | ((hw2 >> 4) & 0x700) | (hw2 & 0xff);
+    uint32_t i16 = ((hw1 & 15) << 12) | i12;
+    unsigned lsb = ((hw2 >> 10) & 0x1c) | ((hw2 >> 6) & 3), wm = hw2 & 31;
+    switch ((hw1 >> 4) & 0x1f) {
+    case 0x00: c->r[rd] = (rn == 15 ? (g_pc + 4) & ~3u : c->r[rn]) + i12; return;   /* ADDW / ADR */
+    case 0x0a: c->r[rd] = (rn == 15 ? (g_pc + 4) & ~3u : c->r[rn]) - i12; return;   /* SUBW / ADR */
+    case 0x04: c->r[rd] = i16; return;                                               /* MOVW */
+    case 0x0c: c->r[rd] = (c->r[rd] & 0xffff) | (i16 << 16); return;                 /* MOVT */
+    case 0x10: case 0x12: case 0x18: case 0x1a: {                                    /* SSAT / USAT */
+        int sh = (hw1 >> 5) & 1;
+        int32_t v = (int32_t)c->r[rn];
+        if (sh && !lsb) { undef(c, insn); return; }                                  /* SSAT16/USAT16 */
+        v = sh ? v >> lsb : (int32_t)((uint32_t)v << lsb);
+        if (hw1 & 0x80) c->r[rd] = usat(c, v, wm);
+        else c->r[rd] = (uint32_t)ssat(c, v, wm + 1);
+        return;
+    }
+    case 0x14:                                                                       /* SBFX */
+        if (lsb + wm + 1 > 32) { undef(c, insn); return; }
+        c->r[rd] = (uint32_t)(((int32_t)(c->r[rn] << (31 - lsb - wm))) >> (31 - wm));
+        return;
+    case 0x1c:                                                                       /* UBFX */
+        if (lsb + wm + 1 > 32) { undef(c, insn); return; }
+        c->r[rd] = (c->r[rn] >> lsb) & (wm == 31 ? ~0u : ((1u << (wm + 1)) - 1));
+        return;
+    case 0x16: {                                                                     /* BFI / BFC */
+        uint32_t mask;
+        if (wm < lsb) { undef(c, insn); return; }
+        mask = (wm - lsb == 31 ? ~0u : ((1u << (wm - lsb + 1)) - 1)) << lsb;
+        c->r[rd] = (c->r[rd] & ~mask) | ((rn == 15 ? 0 : c->r[rn] << lsb) & mask);
+        return;
+    }
+    default:
+        undef(c, insn);
+        return;
+    }
+}
+
+static void t_dp_reg(ArmCpu *c, uint32_t insn)
+{
+    unsigned hw1 = insn >> 16, hw2 = insn & 0xffff;
+    unsigned op1 = (hw1 >> 4) & 15, op2 = (hw2 >> 4) & 15;
+    int rn = hw1 & 15, rd = (hw2 >> 8) & 15, rm = hw2 & 15, co;
+    if ((hw2 & 0xf000) != 0xf000) { undef(c, insn); return; }
+    if (op2 == 0 && op1 < 8) {                                /* LSL/LSR/ASR/ROR reg */
+        uint32_t r = shift_reg(c, c->r[rn], op1 >> 1, c->r[rm], &co);
+        dp(c, 0xD, op1 & 1, rd, 0, r, co);
+        return;
+    }
+    if (op2 & 8) {
+        if (op1 < 6) {                                        /* SXTAH .. UXTAB */
+            uint32_t v = ror32(c->r[rm], ((hw2 >> 4) & 3) * 8), a = rn == 15 ? 0 : c->r[rn], r;
+            switch (op1) {
+            case 0: r = a + (uint32_t)(int16_t)v; break;
+            case 1: r = a + (v & 0xffff); break;
+            case 2: r = ((a + (uint32_t)(int8_t)v) & 0xffff) | ((a & 0xffff0000u) + ((uint32_t)(int8_t)(v >> 16) << 16)); break;
+            case 3: r = ((a + (v & 0xff)) & 0xffff) | ((a & 0xffff0000u) + (v & 0x00ff0000u)); break;
+            case 4: r = a + (uint32_t)(int8_t)v; break;
+            default: r = a + (v & 0xff); break;
+            }
+            c->r[rd] = r;
+            return;
+        }
+        if (op1 == 8) {                                       /* QADD QDADD QSUB QDSUB */
+            int32_t a = c->r[rm], b = c->r[rn], r;
+            switch (op2 & 3) {
+            case 0: r = sat_add(c, a, b); break;
+            case 1: r = sat_add(c, a, sat_add(c, b, b)); break;
+            case 2: r = sat_sub(c, a, b); break;
+            default: r = sat_sub(c, a, sat_add(c, b, b)); break;
+            }
+            c->r[rd] = r;
+            return;
+        }
+        if (op1 == 9) {
+            uint32_t v = c->r[rm];
+            switch (op2 & 3) {
+            case 0: c->r[rd] = __builtin_bswap32(v); return;
+            case 1: c->r[rd] = ((v >> 8) & 0x00ff00ffu) | ((v & 0x00ff00ffu) << 8); return;
+            case 2: c->r[rd] = bitrev(v); return;
+            default: c->r[rd] = (uint32_t)(int16_t)(((v >> 8) & 0xff) | ((v & 0xff) << 8)); return;
+            }
+        }
+        if (op1 == 10 && op2 == 8) {                          /* SEL */
+            uint32_t ge = (c->cpsr >> 16) & 15, r = 0, i;
+            for (i = 0; i < 4; i++)
+                r |= ((ge >> i) & 1 ? c->r[rn] : c->r[rm]) & (0xffu << (8 * i));
+            c->r[rd] = r;
+            return;
+        }
+        if (op1 == 11 && op2 == 8) {                          /* CLZ */
+            uint32_t v = c->r[rm];
+            c->r[rd] = v ? __builtin_clz(v) : 32;
+            return;
+        }
+    }
+    undef(c, insn);                                           /* parallel add/sub: not yet */
+}
+
+static void t_mul(ArmCpu *c, uint32_t insn)
+{
+    unsigned hw1 = insn >> 16, hw2 = insn & 0xffff;
+    unsigned op1 = (hw1 >> 4) & 7, op2 = (hw2 >> 4) & 3;
+    int rn = hw1 & 15, ra = hw2 >> 12, rd = (hw2 >> 8) & 15, rm = hw2 & 15;
+    uint32_t a = c->r[rn], b = c->r[rm];
+    switch (op1) {
+    case 0:
+        if (op2 == 0) c->r[rd] = a * b + (ra == 15 ? 0 : c->r[ra]);
+        else if (op2 == 1) c->r[rd] = c->r[ra] - a * b;
+        else undef(c, insn);
+        return;
+    case 1: {                                                 /* SMLAxy / SMULxy */
+        int32_t x = (int16_t)(a >> (((hw2 >> 5) & 1) * 16)), y = (int16_t)(b >> (((hw2 >> 4) & 1) * 16));
+        int64_t r = (int64_t)x * y;
+        if (ra != 15) { r += (int32_t)c->r[ra]; if (r != (int32_t)r) c->cpsr |= CPSR_Q; }
+        c->r[rd] = (uint32_t)r;
+        return;
+    }
+    case 3: {                                                 /* SMLAWy / SMULWy */
+        int64_t p = ((int64_t)(int32_t)a * (int16_t)(b >> (((hw2 >> 4) & 1) * 16))) >> 16;
+        if (ra != 15) { p += (int32_t)c->r[ra]; if (p != (int32_t)p) c->cpsr |= CPSR_Q; }
+        c->r[rd] = (uint32_t)p;
+        return;
+    }
+    case 2: case 4: {                                         /* SMLAD/SMUAD, SMLSD/SMUSD */
+        uint32_t m = (hw2 & 0x10) ? ror32(b, 16) : b;
+        int64_t p1 = (int64_t)(int16_t)a * (int16_t)m, p2 = (int64_t)(int16_t)(a >> 16) * (int16_t)(m >> 16);
+        int64_t r = (op1 == 4 ? p1 - p2 : p1 + p2) + (ra == 15 ? 0 : (int64_t)(int32_t)c->r[ra]);
+        if (r != (int32_t)r) c->cpsr |= CPSR_Q;
+        c->r[rd] = (uint32_t)r;
+        return;
+    }
+    case 5: case 6: {                                         /* SMMLA/SMMUL, SMMLS */
+        int64_t p = (int64_t)(int32_t)a * (int32_t)b;
+        if (op1 == 6) p = ((int64_t)c->r[ra] << 32) - p;
+        else if (ra != 15) p += (int64_t)c->r[ra] << 32;
+        if (hw2 & 0x10) p += 0x80000000ll;
+        c->r[rd] = (uint32_t)(p >> 32);
+        return;
+    }
+    default: {                                                /* USAD8 / USADA8 */
+        uint32_t r = ra == 15 ? 0 : c->r[ra], i;
+        for (i = 0; i < 32; i += 8) {
+            int d = (int)((a >> i) & 0xff) - (int)((b >> i) & 0xff);
+            r += d < 0 ? -d : d;
+        }
+        c->r[rd] = r;
+        return;
+    }
+    }
+}
+
+static void t_long_mul(ArmCpu *c, uint32_t insn)
+{
+    unsigned hw1 = insn >> 16, hw2 = insn & 0xffff;
+    unsigned op1 = (hw1 >> 4) & 7, op2 = (hw2 >> 4) & 15;
+    int rn = hw1 & 15, rlo = hw2 >> 12, rhi = (hw2 >> 8) & 15, rm = hw2 & 15;
+    uint32_t a = c->r[rn], b = c->r[rm];
+    uint64_t acc = ((uint64_t)c->r[rhi] << 32) | c->r[rlo], r;
+    switch (op1) {
+    case 0: if (op2) goto und; r = (uint64_t)((int64_t)(int32_t)a * (int32_t)b); break;                 /* SMULL */
+    case 2: if (op2) goto und; r = (uint64_t)a * b; break;                                               /* UMULL */
+    case 4:
+        if (op2 == 0) r = acc + (uint64_t)((int64_t)(int32_t)a * (int32_t)b);                            /* SMLAL */
+        else if ((op2 & 0xc) == 8) r = acc + (uint64_t)(int64_t)((int32_t)(int16_t)(a >> ((op2 >> 1 & 1) * 16)) * (int16_t)(b >> ((op2 & 1) * 16)));
+        else if ((op2 & 0xe) == 0xc) {                                                                    /* SMLALD */
+            uint32_t m = (op2 & 1) ? ror32(b, 16) : b;
+            r = acc + (uint64_t)((int64_t)(int16_t)a * (int16_t)m + (int64_t)(int16_t)(a >> 16) * (int16_t)(m >> 16));
+        } else goto und;
+        break;
+    case 5:
+        if ((op2 & 0xe) == 0xc) {                                                                         /* SMLSLD */
+            uint32_t m = (op2 & 1) ? ror32(b, 16) : b;
+            r = acc + (uint64_t)((int64_t)(int16_t)a * (int16_t)m - (int64_t)(int16_t)(a >> 16) * (int16_t)(m >> 16));
+        } else goto und;
+        break;
+    case 6:
+        if (op2 == 0) r = acc + (uint64_t)a * b;                                                         /* UMLAL */
+        else if (op2 == 6) r = (uint64_t)a * b + c->r[rlo] + c->r[rhi];                                  /* UMAAL */
+        else goto und;
+        break;
+    default:
+        goto und;                                                                                        /* SDIV/UDIV: not on the A9 */
+    }
+    c->r[rlo] = (uint32_t)r;
+    c->r[rhi] = (uint32_t)(r >> 32);
+    return;
+und:
+    undef(c, insn);
+}
+
+static void exec_thumb32(ArmCpu *c, uint32_t insn)
+{
+    unsigned hw1 = insn >> 16, hw2 = insn & 0xffff;
+    c->r[15] = g_pc + 4;
+    switch ((hw1 >> 11) & 3) {
+    case 1:                                                   /* 11101 */
+        if (hw1 & 0x400) break;                               /* coprocessor */
+        if ((hw1 & 0x600) == 0) {
+            if (hw1 & 0x40) { t_ldst_dual_excl(c, insn); return; }
+            switch ((hw1 >> 7) & 3) {
+            case 1: case 2: {                                 /* LDM/STM IA/DB */
+                int rn = hw1 & 15, l = (hw1 >> 4) & 1, w = (hw1 >> 5) & 1;
+                int db = ((hw1 >> 7) & 3) == 2;
+                if (l && (hw2 & (1u << rn))) w = 0;
+                ldm_stm(c, 0x08000000u | (db << 24) | (!db << 23) | (w << 21) | (l << 20) | (rn << 16) | hw2, 1);
+                return;
+            }
+            default:                                          /* SRS / RFE */
+                if (is_user(c)) { undef(c, insn); return; }
+                if (hw1 & 0x10) rfe(c, ((hw1 >> 7) & 3) == 0, ((hw1 >> 7) & 3) == 3, (hw1 >> 5) & 1, hw1 & 15);
+                else srs(c, ((hw1 >> 7) & 3) == 0, ((hw1 >> 7) & 3) == 3, (hw1 >> 5) & 1, hw2 & 0x1f);
+                return;
+            }
+        }
+        {                                                     /* data processing, shifted register */
+            unsigned op = (hw1 >> 5) & 15, type = (hw2 >> 4) & 3, amt = ((hw2 >> 10) & 0x1c) | ((hw2 >> 6) & 3);
+            int s = (hw1 >> 4) & 1, rn = hw1 & 15, rd = (hw2 >> 8) & 15, co;
+            uint32_t b = shift_imm(c, c->r[hw2 & 15], type, amt, &co);
+            if (op == 6) {                                    /* PKHBT / PKHTB */
+                if (type & 2) c->r[rd] = (c->r[rn] & 0xffff0000u) | (b & 0xffff);
+                else c->r[rd] = (c->r[rn] & 0xffff) | (b & 0xffff0000u);
+                return;
+            }
+            t_dp(c, insn, op, s, rn, rd, b, co);
+            return;
+        }
+    case 2:                                                   /* 11110 */
+        if (hw2 & 0x8000) { t_branch_misc(c, insn); return; }
+        if (hw1 & 0x200) { t_plain_imm(c, insn); return; }
+        {
+            int co;
+            uint32_t i12 = ((hw1 & 0x400) << 1) | ((hw2 >> 4) & 0x700) | (hw2 & 0xff);
+            uint32_t b = t_expand_imm(c, i12, &co);
+            t_dp(c, insn, (hw1 >> 5) & 15, (hw1 >> 4) & 1, hw1 & 15, (hw2 >> 8) & 15, b, co);
+            return;
+        }
+    case 3:                                                   /* 11111 */
+        if (hw1 & 0x400) break;                               /* coprocessor */
+        if ((hw1 & 0x600) == 0x000) {
+            if ((hw1 & 0x100) && !(hw1 & 0x10)) break;        /* (Advanced SIMD element ld/st: 11111001xxx0) */
+            t_ldst_single(c, insn);
+            return;
+        }
+        if ((hw1 & 0x700) == 0x200) { t_dp_reg(c, insn); return; }
+        if ((hw1 & 0x780) == 0x300) { t_mul(c, insn); return; }
+        if ((hw1 & 0x780) == 0x380) { t_long_mul(c, insn); return; }
+        break;
+    default:
+        break;
+    }
+    /* coprocessor space: same bits 27:0 as in ARM state */
+    if ((hw1 & 0xec00) == 0xec00) {
+        uint32_t a = 0xe0000000u | (insn & 0x0fffffffu);
+        if (hw1 & 0x1000) { undef(c, insn); return; }        /* 2-variants / NEON data */
+        if (((a >> 9) & 7) == 5) { vfp_arm(c, a); return; }
+        if (((a >> 8) & 15) == 15 && (a & 0x0f000010u) == 0x0e000010u) {
+            /* MRC/MCR p15: cp15() reads Rt=PC as insn+8; Thumb PC is never used here */
+            if (cp15(c, a)) return;
+        }
+    }
+    undef(c, insn);
+}
+
 /* ---------------------------------------------------------------- Thumb */
 
 static void exec_thumb(ArmCpu *c, uint32_t insn)
@@ -1286,40 +1776,40 @@ static void exec_thumb(ArmCpu *c, uint32_t insn)
         int co, rdn = insn & 7;
         uint32_t r = shift_imm(c, c->r[(insn >> 3) & 7], insn >> 11, (insn >> 6) & 31, &co);
         c->r[rdn] = r;
-        c->cpsr = (c->cpsr & ~(CPSR_N | CPSR_Z | CPSR_C)) | (r & CPSR_N) | (r ? 0 : CPSR_Z) | (co ? CPSR_C : 0);
+        if (g_sf) c->cpsr = (c->cpsr & ~(CPSR_N | CPSR_Z | CPSR_C)) | (r & CPSR_N) | (r ? 0 : CPSR_Z) | (co ? CPSR_C : 0);
         return;
     }
     case 3: {                                                  /* add/sub */
         uint32_t a = c->r[(insn >> 3) & 7];
         uint32_t b = (insn & (1 << 10)) ? (insn >> 6) & 7 : c->r[(insn >> 6) & 7];
-        c->r[insn & 7] = (insn & (1 << 9)) ? add_flags(c, a, ~b, 1, 1) : add_flags(c, a, b, 0, 1);
+        c->r[insn & 7] = (insn & (1 << 9)) ? add_flags(c, a, ~b, 1, g_sf) : add_flags(c, a, b, 0, g_sf);
         return;
     }
-    case 4: { uint32_t r = insn & 0xff; c->r[(insn >> 8) & 7] = r; set_nz(c, r); return; }
+    case 4: { uint32_t r = insn & 0xff; c->r[(insn >> 8) & 7] = r; if (g_sf) set_nz(c, r); return; }
     case 5: add_flags(c, c->r[(insn >> 8) & 7], ~(insn & 0xff), 1, 1); return;
-    case 6: { int n = (insn >> 8) & 7; c->r[n] = add_flags(c, c->r[n], insn & 0xff, 0, 1); return; }
-    case 7: { int n = (insn >> 8) & 7; c->r[n] = add_flags(c, c->r[n], ~(insn & 0xff), 1, 1); return; }
+    case 6: { int n = (insn >> 8) & 7; c->r[n] = add_flags(c, c->r[n], insn & 0xff, 0, g_sf); return; }
+    case 7: { int n = (insn >> 8) & 7; c->r[n] = add_flags(c, c->r[n], ~(insn & 0xff), 1, g_sf); return; }
     case 8:
         if (!(insn & 0x400)) {                                 /* ALU */
             int rdn = insn & 7, rm = (insn >> 3) & 7, co;
             uint32_t a = c->r[rdn], b = c->r[rm], r;
             switch ((insn >> 6) & 15) {
-            case 0: dp(c, 0x0, 1, rdn, a, b, (c->cpsr >> 29) & 1); return;
-            case 1: dp(c, 0x1, 1, rdn, a, b, (c->cpsr >> 29) & 1); return;
+            case 0: dp(c, 0x0, g_sf, rdn, a, b, (c->cpsr >> 29) & 1); return;
+            case 1: dp(c, 0x1, g_sf, rdn, a, b, (c->cpsr >> 29) & 1); return;
             case 2: case 3: case 4: case 7:
                 r = shift_reg(c, a, ((insn >> 6) & 15) == 7 ? 3 : ((insn >> 6) & 15) - 2, b, &co);
-                dp(c, 0xD, 1, rdn, 0, r, co);
+                dp(c, 0xD, g_sf, rdn, 0, r, co);
                 return;
-            case 5: dp(c, 0x5, 1, rdn, a, b, 0); return;
-            case 6: dp(c, 0x6, 1, rdn, a, b, 0); return;
+            case 5: dp(c, 0x5, g_sf, rdn, a, b, 0); return;
+            case 6: dp(c, 0x6, g_sf, rdn, a, b, 0); return;
             case 8: dp(c, 0x8, 1, rdn, a, b, (c->cpsr >> 29) & 1); return;
-            case 9: dp(c, 0x3, 1, rdn, b, 0, 0); return;       /* NEG = RSB #0 */
+            case 9: dp(c, 0x3, g_sf, rdn, b, 0, 0); return;       /* NEG = RSB #0 */
             case 10: dp(c, 0xA, 1, rdn, a, b, 0); return;
             case 11: dp(c, 0xB, 1, rdn, a, b, 0); return;
-            case 12: dp(c, 0xC, 1, rdn, a, b, (c->cpsr >> 29) & 1); return;
-            case 13: r = a * b; c->r[rdn] = r; set_nz(c, r); return;
-            case 14: dp(c, 0xE, 1, rdn, a, b, (c->cpsr >> 29) & 1); return;
-            default: dp(c, 0xF, 1, rdn, a, b, (c->cpsr >> 29) & 1); return;
+            case 12: dp(c, 0xC, g_sf, rdn, a, b, (c->cpsr >> 29) & 1); return;
+            case 13: r = a * b; c->r[rdn] = r; if (g_sf) set_nz(c, r); return;
+            case 14: dp(c, 0xE, g_sf, rdn, a, b, (c->cpsr >> 29) & 1); return;
+            default: dp(c, 0xF, g_sf, rdn, a, b, (c->cpsr >> 29) & 1); return;
             }
         } else {                                               /* hi register ops / BX */
             int rdn = (insn & 7) | ((insn >> 4) & 8), rm = (insn >> 3) & 15;
@@ -1366,6 +1856,45 @@ static void exec_thumb(ArmCpu *c, uint32_t insn)
     case 20: c->r[(insn >> 8) & 7] = (pc4 & ~3u) + (insn & 0xff) * 4; return;
     case 21: c->r[(insn >> 8) & 7] = c->r[13] + (insn & 0xff) * 4; return;
     case 22: case 23:
+        if ((insn & 0xf500) == 0xb100) {                       /* CBZ / CBNZ */
+            if ((c->r[insn & 7] != 0) == ((insn >> 11) & 1))
+                g_npc = pc4 + (((insn >> 3) & 0x1f) << 1) + ((insn & 0x200) >> 3);
+            return;
+        }
+        if ((insn & 0xff00) == 0xb200) {                       /* SXTH SXTB UXTH UXTB */
+            uint32_t v = c->r[(insn >> 3) & 7];
+            switch ((insn >> 6) & 3) {
+            case 0: v = (uint32_t)(int16_t)v; break;
+            case 1: v = (uint32_t)(int8_t)v; break;
+            case 2: v &= 0xffff; break;
+            default: v &= 0xff; break;
+            }
+            c->r[insn & 7] = v;
+            return;
+        }
+        if ((insn & 0xff00) == 0xba00 && ((insn >> 6) & 3) != 2) {   /* REV REV16 REVSH */
+            uint32_t v = c->r[(insn >> 3) & 7];
+            switch ((insn >> 6) & 3) {
+            case 0: v = __builtin_bswap32(v); break;
+            case 1: v = ((v >> 8) & 0x00ff00ffu) | ((v & 0x00ff00ffu) << 8); break;
+            default: v = (uint32_t)(int16_t)(((v >> 8) & 0xff) | ((v & 0xff) << 8)); break;
+            }
+            c->r[insn & 7] = v;
+            return;
+        }
+        if ((insn & 0xffe8) == 0xb660) {                       /* CPS */
+            cps(c, (insn & 0x10) ? 3 : 2, 0, insn & 7, 0);
+            return;
+        }
+        if ((insn & 0xfff7) == 0xb650) {                       /* SETEND */
+            if (insn & 8) c->cpsr |= CPSR_E; else c->cpsr &= ~CPSR_E;
+            return;
+        }
+        if ((insn & 0xff00) == 0xbf00) {                       /* IT / hints */
+            if (insn & 0xf) c->cpsr = it_set(c->cpsr, insn & 0xff);
+            else hint(c, (insn >> 4) & 0xf);
+            return;
+        }
         if ((insn & 0xff00) == 0xb000) {
             uint32_t off = (insn & 0x7f) * 4;
             c->r[13] = (insn & 0x80) ? c->r[13] - off : c->r[13] + off;
@@ -1439,12 +1968,371 @@ static void exec_thumb(ArmCpu *c, uint32_t insn)
     }
 }
 
-/* ---------------------------------------------------------------- VFP (placeholder) */
+/* ---------------------------------------------------------------- VFPv3 (scalar; no NEON data processing) */
 
-/* VFP is not implemented yet: UNDEFINED, as with the FPU disabled. */
+#include <math.h>
+
+#define FPSCR_N (1u << 31)
+#define FPSCR_DN (1u << 25)
+#define FPSCR_FZ (1u << 24)
+
+static inline uint32_t sreg(ArmCpu *c, unsigned n) { return (uint32_t)(c->d[n >> 1] >> ((n & 1) * 32)); }
+static inline void set_sreg(ArmCpu *c, unsigned n, uint32_t v)
+{
+    unsigned sh = (n & 1) * 32;
+    c->d[n >> 1] = (c->d[n >> 1] & ~(0xffffffffull << sh)) | ((uint64_t)v << sh);
+}
+static inline float f32_of(uint32_t v) { float f; memcpy(&f, &v, 4); return f; }
+static inline uint32_t bits_f32(float f) { uint32_t v; memcpy(&v, &f, 4); return v; }
+static inline double f64_of(uint64_t v) { double f; memcpy(&f, &v, 8); return f; }
+static inline uint64_t bits_f64(double f) { uint64_t v; memcpy(&v, &f, 8); return v; }
+
+static float fz32(ArmCpu *c, float f)
+{
+    if ((c->fpscr & FPSCR_FZ) && fpclassify(f) == FP_SUBNORMAL) { c->fpscr |= 0x80; return copysignf(0.0f, f); }
+    return f;
+}
+static double fz64(ArmCpu *c, double f)
+{
+    if ((c->fpscr & FPSCR_FZ) && fpclassify(f) == FP_SUBNORMAL) { c->fpscr |= 0x80; return copysign(0.0, f); }
+    return f;
+}
+static uint32_t res32(ArmCpu *c, float f)
+{
+    if (isnan(f)) return (c->fpscr & FPSCR_DN) ? 0x7fc00000u : bits_f32(f) | 0x00400000u;
+    return bits_f32(fz32(c, f));
+}
+static uint64_t res64(ArmCpu *c, double f)
+{
+    if (isnan(f)) return (c->fpscr & FPSCR_DN) ? 0x7ff8000000000000ull : bits_f64(f) | 0x0008000000000000ull;
+    return bits_f64(fz64(c, f));
+}
+
+/* float -> integer with the rounding mode rm (0 nearest even, 1 +inf, 2 -inf, 3 zero); saturating, IOC on NaN/overflow */
+static uint32_t f2i(ArmCpu *c, double v, int uns, int rm)
+{
+    double r;
+    if (isnan(v)) { c->fpscr |= 1; return 0; }
+    switch (rm) {
+    case 0: r = nearbyint(v); if (fabs(v - trunc(v)) == 0.5) r = 2.0 * nearbyint(v / 2.0); break;
+    case 1: r = ceil(v); break;
+    case 2: r = floor(v); break;
+    default: r = trunc(v); break;
+    }
+    if (uns) {
+        if (r < 0) { c->fpscr |= 1; return 0; }
+        if (r > 4294967295.0) { c->fpscr |= 1; return 0xffffffffu; }
+        if (r != v) c->fpscr |= 0x10;
+        return (uint32_t)r;
+    }
+    if (r < -2147483648.0) { c->fpscr |= 1; return 0x80000000u; }
+    if (r > 2147483647.0) { c->fpscr |= 1; return 0x7fffffffu; }
+    if (r != v) c->fpscr |= 0x10;
+    return (uint32_t)(int32_t)r;
+}
+
+static void vfp_cmp(ArmCpu *c, double a, double b, int e)
+{
+    uint32_t f;
+    if (isnan(a) || isnan(b)) { f = 0x30000000u; if (e) c->fpscr |= 1; }
+    else if (a == b) f = 0x60000000u;
+    else if (a < b) f = 0x80000000u;
+    else f = 0x20000000u;
+    c->fpscr = (c->fpscr & 0x0fffffffu) | f;
+}
+
+static double vfp_expand_imm(uint32_t insn, int dbl)
+{
+    uint32_t i8 = ((insn >> 12) & 0xf0) | (insn & 0xf);
+    int sgn = i8 >> 7, b6 = (i8 >> 6) & 1;
+    if (dbl) {
+        uint64_t v = ((uint64_t)sgn << 63) | ((uint64_t)(b6 ? 0xff : 0x100) << 54) | ((uint64_t)(i8 & 0x3f) << 48);
+        if (!b6) v = ((uint64_t)sgn << 63) | (1ull << 62) | ((uint64_t)(i8 & 0x3f) << 48);
+        else v = ((uint64_t)sgn << 63) | (0xffull << 54) | ((uint64_t)(i8 & 0x3f) << 48);
+        return f64_of(v);
+    } else {
+        uint32_t v = (sgn << 31) | (b6 ? (0x1fu << 25) : (1u << 30)) | ((i8 & 0x3f) << 19);
+        return f32_of(v);
+    }
+}
+
+static int vfp_enabled(ArmCpu *c)
+{
+    return (c->fpexc & (1u << 30)) && (is_user(c) ? (c->cpacr & 0x00f00000u) == 0x00f00000u : (c->cpacr & 0x00500000u) != 0);
+}
+
+static uint16_t f32_to_f16(float f);
+static float f16_to_f32(uint16_t h);
+
 static void vfp_arm(ArmCpu *c, uint32_t insn)
 {
-    undef(c, insn);
+    int dbl = (insn >> 8) & 1;
+    unsigned top = (insn >> 24) & 0xf;
+    /* VMRS/VMSR are allowed for FPEXC/FPSID even with the VFP off (privileged) */
+    if (top == 0xe && (insn & 0x0fe00f10u) == 0x0ee00a10u) {
+        unsigned reg = (insn >> 16) & 15, rt = (insn >> 12) & 15;
+        int l = (insn >> 20) & 1;
+        if (reg != 8 && reg != 0 && !vfp_enabled(c)) { undef(c, insn); return; }
+        if (reg == 8 && is_user(c)) { undef(c, insn); return; }
+        if (l) {
+            uint32_t v;
+            switch (reg) {
+            case 0: v = 0x41033090u; break;                   /* FPSID */
+            case 1: v = c->fpscr; break;
+            case 6: v = 0x01111111u; break;                   /* MVFR1 */
+            case 7: v = 0x11110222u; break;                   /* MVFR0 */
+            case 8: v = c->fpexc; break;
+            default: undef(c, insn); return;
+            }
+            if (rt == 15) c->cpsr = (c->cpsr & 0x0fffffffu) | (v & 0xf0000000u);
+            else c->r[rt] = v;
+        } else {
+            uint32_t v = c->r[rt];
+            switch (reg) {
+            case 0: break;
+            case 1: c->fpscr = v & 0xffc89f9fu; break;
+            case 8: c->fpexc = v & 0x60000000u; break;
+            default: undef(c, insn); return;
+            }
+        }
+        return;
+    }
+    if (!vfp_enabled(c)) { undef(c, insn); return; }
+    if (top == 0xc || top == 0xd) {                           /* extension register load/store, 64-bit moves */
+        unsigned op = (insn >> 20) & 0x1f, rn = (insn >> 16) & 15;
+        unsigned vd = dbl ? (((insn >> 18) & 16) | ((insn >> 12) & 15)) : (((insn >> 11) & 0x1e) | ((insn >> 22) & 1));
+        if ((op & 0x1e) == 0x04) {                            /* VMOV two core regs <-> D or two S */
+            unsigned rt = (insn >> 12) & 15, rt2 = (insn >> 16) & 15;
+            unsigned vm = dbl ? (((insn >> 1) & 16) | (insn & 15)) : (((insn & 15) << 1) | ((insn >> 5) & 1));
+            if (op & 1) {
+                if (dbl) { c->r[rt] = (uint32_t)c->d[vm]; c->r[rt2] = (uint32_t)(c->d[vm] >> 32); }
+                else { c->r[rt] = sreg(c, vm); c->r[rt2] = sreg(c, vm + 1); }
+            } else {
+                if (dbl) c->d[vm] = ((uint64_t)c->r[rt2] << 32) | c->r[rt];
+                else { set_sreg(c, vm, c->r[rt]); set_sreg(c, vm + 1, c->r[rt2]); }
+            }
+            return;
+        }
+        if ((op & 0x12) == 0x10) {                            /* VLDR / VSTR */
+            uint32_t off = (insn & 0xff) << 2;
+            uint32_t base = rn == 15 ? ((c->cpsr & CPSR_T) ? (g_pc + 4) & ~3u : g_pc + 8) : c->r[rn];
+            uint32_t a = (insn & (1 << 23)) ? base + off : base - off;
+            if (align_fault_f(c, a, 4, 1)) return;
+            if (op & 1) {
+                uint32_t lo = rd(c, a, 4, is_user(c)); if (c->exc) return;
+                if (dbl) {
+                    uint32_t hi = rd(c, a + 4, 4, is_user(c)); if (c->exc) return;
+                    c->d[vd] = ((uint64_t)hi << 32) | lo;
+                } else {
+                    set_sreg(c, vd, lo);
+                }
+            } else {
+                if (dbl) {
+                    wr(c, a, (uint32_t)c->d[vd], 4, is_user(c)); if (c->exc) return;
+                    wr(c, a + 4, (uint32_t)(c->d[vd] >> 32), 4, is_user(c));
+                } else {
+                    wr(c, a, sreg(c, vd), 4, is_user(c));
+                }
+            }
+            return;
+        }
+        {                                                     /* VLDM / VSTM (VPUSH / VPOP) */
+            int p = (insn >> 24) & 1, u = (insn >> 23) & 1, w = (insn >> 21) & 1, l = (insn >> 20) & 1;
+            unsigned imm = insn & 0xff, n = dbl ? imm / 2 : imm, i;
+            uint32_t base = c->r[rn], a = u ? base : base - imm * 4;
+            if (p == u || n == 0) { undef(c, insn); return; }
+            if (align_fault_f(c, a, 4, 1)) return;
+            for (i = 0; i < n; i++) {
+                if (dbl) {
+                    if (l) {
+                        uint32_t lo = rd(c, a, 4, is_user(c)), hi;
+                        if (c->exc) return;
+                        hi = rd(c, a + 4, 4, is_user(c)); if (c->exc) return;
+                        c->d[(vd + i) & 31] = ((uint64_t)hi << 32) | lo;
+                    } else {
+                        wr(c, a, (uint32_t)c->d[(vd + i) & 31], 4, is_user(c)); if (c->exc) return;
+                        wr(c, a + 4, (uint32_t)(c->d[(vd + i) & 31] >> 32), 4, is_user(c)); if (c->exc) return;
+                    }
+                    a += 8;
+                } else {
+                    if (l) { uint32_t v = rd(c, a, 4, is_user(c)); if (c->exc) return; set_sreg(c, (vd + i) & 31, v); }
+                    else { wr(c, a, sreg(c, (vd + i) & 31), 4, is_user(c)); if (c->exc) return; }
+                    a += 4;
+                }
+            }
+            if (w) c->r[rn] = u ? base + imm * 4 : base - imm * 4;
+            return;
+        }
+    }
+    if (top == 0xe && (insn & 0x10)) {                        /* 8/16/32-bit transfers */
+        unsigned rt = (insn >> 12) & 15, l = (insn >> 20) & 1;
+        if ((insn & 0x0fe00f10u) == 0x0e000a10u) {            /* VMOV core <-> S */
+            unsigned vn = ((insn >> 15) & 0x1e) | ((insn >> 7) & 1);
+            if (l) c->r[rt] = sreg(c, vn); else set_sreg(c, vn, c->r[rt]);
+            return;
+        }
+        if ((insn & 0x0fd00f1fu) == 0x0e000b10u && !(insn & 0x60)) {   /* VMOV D[x] <- core (32-bit) */
+            unsigned vd = ((insn >> 3) & 16) | ((insn >> 16) & 15), x = (insn >> 21) & 1;
+            c->d[vd] = (c->d[vd] & ~(0xffffffffull << (32 * x))) | ((uint64_t)c->r[rt] << (32 * x));
+            return;
+        }
+        if ((insn & 0x0fd00f1fu) == 0x0e100b10u && !(insn & 0x60)) {   /* VMOV core <- D[x] (32-bit) */
+            unsigned vn = ((insn >> 3) & 16) | ((insn >> 16) & 15), x = (insn >> 21) & 1;
+            c->r[rt] = (uint32_t)(c->d[vn] >> (32 * x));
+            return;
+        }
+        undef(c, insn);                                       /* 8/16-bit scalar moves, VDUP: not yet */
+        return;
+    }
+    if (top != 0xe) { undef(c, insn); return; }
+    {                                                         /* data processing */
+        unsigned opc1 = ((insn >> 20) & 0xb), opc2 = (insn >> 16) & 15, opc3 = (insn >> 6) & 3;
+        unsigned vd = dbl ? (((insn >> 18) & 16) | ((insn >> 12) & 15)) : (((insn >> 11) & 0x1e) | ((insn >> 22) & 1));
+        unsigned vn = dbl ? (((insn >> 3) & 16) | ((insn >> 16) & 15)) : (((insn >> 15) & 0x1e) | ((insn >> 7) & 1));
+        unsigned vm = dbl ? (((insn >> 1) & 16) | (insn & 15)) : (((insn & 15) << 1) | ((insn >> 5) & 1));
+        double a, b, d, r;
+#define LD(n) (dbl ? fz64(c, f64_of(c->d[n])) : (double)fz32(c, f32_of(sreg(c, n))))
+#define ST(n, v) do { if (dbl) c->d[n] = res64(c, (v)); else set_sreg(c, n, res32(c, (float)(v))); } while (0)
+        if (opc1 != 0xb) {
+            a = LD(vn); b = LD(vm);
+            if (dbl) {
+                switch (opc1) {
+                case 0: case 1: { double p = a * b; if (opc3 & 1) p = -p; d = LD(vd); if (opc1 == 1) d = -d; r = d + p; break; }
+                case 2: r = a * b; if (opc3 & 1) r = -r; break;
+                case 3: r = (opc3 & 1) ? a - b : a + b; break;
+                case 8: r = a / b; break;
+                default: undef(c, insn); return;
+                }
+                ST(vd, r);
+            } else {
+                float fa = (float)a, fb = (float)b, fr, fd;
+                switch (opc1) {
+                case 0: case 1: { float p = fa * fb; if (opc3 & 1) p = -p; fd = (float)LD(vd); if (opc1 == 1) fd = -fd; fr = fd + p; break; }
+                case 2: fr = fa * fb; if (opc3 & 1) fr = -fr; break;
+                case 3: fr = (opc3 & 1) ? fa - fb : fa + fb; break;
+                case 8: fr = fa / fb; break;
+                default: undef(c, insn); return;
+                }
+                set_sreg(c, vd, res32(c, fr));
+            }
+            return;
+        }
+        if (!(opc3 & 1)) {                                    /* VMOV immediate */
+            double v = vfp_expand_imm(insn, dbl);
+            if (dbl) c->d[vd] = bits_f64(v); else set_sreg(c, vd, bits_f32((float)v));
+            return;
+        }
+        switch (opc2) {
+        case 0:
+            if (opc3 == 1) {                                  /* VMOV reg */
+                if (dbl) c->d[vd] = c->d[vm]; else set_sreg(c, vd, sreg(c, vm));
+            } else {                                          /* VABS */
+                if (dbl) c->d[vd] = c->d[vm] & ~(1ull << 63); else set_sreg(c, vd, sreg(c, vm) & 0x7fffffffu);
+            }
+            return;
+        case 1:
+            if (opc3 == 1) {                                  /* VNEG */
+                if (dbl) c->d[vd] = c->d[vm] ^ (1ull << 63); else set_sreg(c, vd, sreg(c, vm) ^ 0x80000000u);
+            } else {                                          /* VSQRT */
+                if (dbl) c->d[vd] = res64(c, sqrt(LD(vm)));
+                else set_sreg(c, vd, res32(c, sqrtf((float)LD(vm))));
+            }
+            return;
+        case 2: case 3: {                                     /* VCVTB/VCVTT half <-> single */
+            int top16 = (insn >> 7) & 1;
+            if (dbl) { undef(c, insn); return; }
+            if (opc2 == 2) set_sreg(c, vd, bits_f32(f16_to_f32((uint16_t)(sreg(c, vm) >> (top16 * 16)))));
+            else {
+                uint32_t h = f32_to_f16(f32_of(sreg(c, vm)));
+                set_sreg(c, vd, (sreg(c, vd) & ~(0xffffu << (top16 * 16))) | (h << (top16 * 16)));
+            }
+            return;
+        }
+        case 4: case 5:                                       /* VCMP / VCMPE */
+            vfp_cmp(c, LD(vd), opc2 == 5 ? 0.0 : LD(vm), (opc3 & 2) != 0);
+            return;
+        case 7:                                               /* VCVT double <-> single */
+            if (opc3 != 3) { undef(c, insn); return; }
+            if (dbl) set_sreg(c, (((insn >> 11) & 0x1e) | ((insn >> 22) & 1)), res32(c, (float)fz64(c, f64_of(c->d[vm]))));
+            else c->d[((insn >> 18) & 16) | ((insn >> 12) & 15)] = res64(c, (double)fz32(c, f32_of(sreg(c, vm))));
+            return;
+        case 8: {                                             /* VCVT int -> float (Sm holds the integer) */
+            unsigned sm = ((insn & 15) << 1) | ((insn >> 5) & 1);
+            uint32_t iv = sreg(c, sm);
+            double v = (opc3 & 2) ? (double)(int32_t)iv : (double)iv;
+            if (dbl) c->d[vd] = res64(c, v); else set_sreg(c, vd, res32(c, (float)v));
+            return;
+        }
+        case 12: case 13: {                                   /* VCVT(R) float -> int, result in Sd */
+            unsigned sd = ((insn >> 11) & 0x1e) | ((insn >> 22) & 1);
+            int rm = (opc3 & 2) ? 3 : (int)((c->fpscr >> 22) & 3);
+            set_sreg(c, sd, f2i(c, LD(vm), opc2 == 12, rm));
+            return;
+        }
+        case 10: case 11: case 14: case 15: {                 /* VCVT fixed point <-> float (in place) */
+            int sx = (insn >> 7) & 1, uns = opc2 & 1, tofix = opc2 >= 14;
+            unsigned fbits = (sx ? 32 : 16) - (((insn & 15) << 1) | ((insn >> 5) & 1));
+            double scale = ldexp(1.0, (int)fbits);
+            if (tofix) {
+                uint32_t v = f2i(c, LD(vd) * scale, uns, 3);
+                if (!sx) {
+                    /* 16-bit: saturate to 16 bits */
+                    if (uns) v = v > 0xffff ? 0xffff : v;
+                    else { int32_t s = (int32_t)v; v = (uint32_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s) & 0xffff; }
+                    if (!uns) v = (uint32_t)(int32_t)(int16_t)v;
+                }
+                if (dbl) c->d[vd] = (uint64_t)v | ((!uns && (v >> 31)) ? 0xffffffff00000000ull : 0);
+                else set_sreg(c, vd, v);
+            } else {
+                uint32_t raw = dbl ? (uint32_t)c->d[vd] : sreg(c, vd);
+                double v;
+                if (!sx) v = uns ? (double)(raw & 0xffff) : (double)(int16_t)raw;
+                else v = uns ? (double)raw : (double)(int32_t)raw;
+                v /= scale;
+                if (dbl) c->d[vd] = res64(c, v); else set_sreg(c, vd, res32(c, (float)v));
+            }
+            return;
+        }
+        default:
+            undef(c, insn);
+            return;
+        }
+#undef LD
+#undef ST
+    }
+}
+
+static uint16_t f32_to_f16(float f)
+{
+    uint32_t x = bits_f32(f), s = (x >> 16) & 0x8000, e = (x >> 23) & 0xff, m = x & 0x7fffff;
+    int ne;
+    if (e == 0xff) return s | 0x7c00 | (m ? 0x200 | (m >> 13) : 0);
+    ne = (int)e - 127 + 15;
+    if (ne >= 31) return s | 0x7c00;
+    if (ne <= 0) {
+        uint32_t mm, r;
+        if (ne < -10) return s;
+        mm = m | 0x800000;
+        r = mm >> (14 - ne);
+        if ((mm >> (13 - ne)) & 1 && (((mm & ((1u << (13 - ne)) - 1)) != 0) || (r & 1))) r++;
+        return s | r;
+    }
+    {
+        uint32_t r = (ne << 10) | (m >> 13);
+        if ((m & 0x1000) && ((m & 0xfff) || (r & 1))) r++;
+        return s | r;
+    }
+}
+
+static float f16_to_f32(uint16_t h)
+{
+    uint32_t s = (uint32_t)(h & 0x8000) << 16, e = (h >> 10) & 31, m = h & 0x3ff;
+    if (e == 31) return f32_of(s | 0x7f800000u | (m << 13));
+    if (e == 0) {
+        float v = ldexpf((float)m, -24);
+        return s ? -v : v;
+    }
+    return f32_of(s | ((e - 15 + 127) << 23) | (m << 13));
 }
 
 /* ---------------------------------------------------------------- run */
@@ -1524,9 +2412,30 @@ uint64_t arm_run(ArmCpu *c, uint64_t n)
             trace_state(c);
         c->exc = 0;
         if (c->cpsr & CPSR_T) {
+            uint32_t before = c->cpsr;
             if (!fetch(c, g_pc, &insn, 2)) goto pabt;
-            g_npc = g_pc + 2;
-            exec_thumb(c, insn);
+            if (insn >= 0xe800) {
+                uint32_t hw2;
+                if (!fetch(c, g_pc + 2, &hw2, 2)) goto pabt;
+                insn = (insn << 16) | hw2;
+                g_npc = g_pc + 4;
+            } else {
+                g_npc = g_pc + 2;
+            }
+            if (before & CPSR_IT) {
+                unsigned it = it_state(before);
+                g_sf = 0;
+                if (cond_pass(before, it >> 4))
+                    goto t_exec;
+                c->r[15] = g_pc + 4;
+            } else {
+                g_sf = 1;
+            t_exec:
+                if (insn >= 0xe8000000u) exec_thumb32(c, insn);
+                else exec_thumb(c, insn);
+            }
+            if ((before & CPSR_IT) && !c->exc && !((c->cpsr ^ before) & CPSR_IT))
+                it_advance(c);
         } else {
             if (!fetch(c, g_pc, &insn, 4)) goto pabt;
             g_npc = g_pc + 4;

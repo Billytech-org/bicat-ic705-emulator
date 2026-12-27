@@ -11,3 +11,5 @@ __pycache__/
 live_cmd.txt
 # Built installers and source bundles (tools/win64-installer.sh, tools/source_bundle.sh)
 /dist/
+# web engine build outputs
+/web/build/
