@@ -540,9 +540,9 @@ def make_handler(radio, presence):
                 else:
                     return self._json({"error": "no such endpoint"}, 404)
             except (ValueError, TypeError) as x:
-                return self._json({"error": str(x), **radio.state()}, 400)
+                return self._json({**radio.state(), "error": str(x)}, 400)
             except OSError as x:
-                return self._json({"error": str(x), **radio.state()}, 409)
+                return self._json({**radio.state(), "error": str(x)}, 409)
             self._json(radio.state())
 
     return H
@@ -563,7 +563,9 @@ def main(argv=None):
     ap.add_argument("--start", help="start this image at once")
     ap.add_argument("--open", action="store_true", help="open the page in the browser")
     a = ap.parse_args(argv)
-    data = data_dir(a.data)
+    data = data_dir(a.data).resolve()
+    if os.sep in a.qemu or "/" in a.qemu:                     # QEMU runs in the run folder: no relative path
+        a.qemu = os.path.abspath(a.qemu)
     (data / "images").mkdir(parents=True, exist_ok=True)
     KillOnClose()
     radio, presence = Radio(a.qemu, data, a.monitor), Presence()

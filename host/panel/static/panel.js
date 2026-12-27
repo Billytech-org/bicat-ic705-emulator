@@ -12,7 +12,7 @@
                        '<div id="overlay" class="overlay"><span id="overlay-text">off</span></div>';
   const lcd = lcdFrame.querySelector("#lcd"), ctx = lcd.getContext("2d");
   const overlay = lcdFrame.querySelector("#overlay"), overlayText = lcdFrame.querySelector("#overlay-text");
-  let layout = null, refit = () => {}, state = { phase: "off" }, seq = -1, imagesSig = "";
+  let layout = null, refit = () => {}, state = { phase: "off" }, seq = -1, imagesSig = null;
   window.addEventListener("resize", () => refit());
 
   const post = (path, body) => fetch(path, {

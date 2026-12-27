@@ -176,6 +176,20 @@ struct RZA1HMmcState {
     uint8_t block_buf[SD_BLOCK_SIZE];
 };
 
+#ifdef _WIN32
+/* MinGW has no pread/pwrite: seek, then read/write (the device runs under the BQL, one access at a time) */
+static ssize_t mmc_pread(int fd, void *buf, size_t n, off_t off)
+{
+    return _lseeki64(fd, off, SEEK_SET) < 0 ? -1 : read(fd, buf, n);
+}
+static ssize_t mmc_pwrite(int fd, const void *buf, size_t n, off_t off)
+{
+    return _lseeki64(fd, off, SEEK_SET) < 0 ? -1 : write(fd, buf, n);
+}
+#define pread mmc_pread
+#define pwrite mmc_pwrite
+#endif
+
 static void mmc_read_block(RZA1HMmcState *s, uint32_t lba, uint8_t *buf)
 {
     if (s->image_fd >= 0) {
@@ -516,7 +530,7 @@ static void rza1h_mmc_realize(DeviceState *dev, Error **errp)
 
     s->image_fd = -1;
     if (s->image_path && s->image_path[0]) {
-        s->image_fd = open(s->image_path, O_RDWR);
+        s->image_fd = open(s->image_path, O_RDWR | O_BINARY);
         if (s->image_fd < 0) {
             qemu_log_mask(LOG_UNIMP,
                          "rza1h-mmc: could not open image '%s' (%s) -- "
