@@ -290,19 +290,42 @@ class Radio:
             threading.Thread(target=self._power_on, args=(self.proc,), daemon=True).start()
             threading.Thread(target=self._grabber, args=(self.proc,), daemon=True).start()
 
-    def _usb(self, c):
+    def _usb(self, c, gap=0.15):
+        """One host-side USB step, then a pause of at least GAP emulated seconds (and 0.4 s wall): early in the boot
+        the emulated radio runs at a few percent of real time, and steps that came faster than the firmware's USB
+        driver could take them left a control transfer open for good (the slow, ~140 s power-on)."""
         self.hmp(f"qom-set /machine/usb0 host {c}")
-        time.sleep(0.4)
+        self._vsleep(gap)
         return self.hmp("qom-get /machine/usb0 host")
 
-    def _ctl_done(self, limit):
-        t = time.time()
-        while time.time() - t < limit:
+    def _vsleep(self, gap, wall=20):
+        t, v0 = time.time(), self._vt_now()
+        time.sleep(0.4)
+        while v0 is not None and time.time() - t < wall:
+            v = self._vt_now()
+            if v is None or v - v0 >= gap:
+                break
+            time.sleep(0.1)
+
+    def _vt_now(self):
+        v = self.hmp("qom-get /machine/mtu2 vt-ns").strip()
+        return int(v) / 1e9 if v.isdigit() else None
+
+    def _ctl_done(self, limit, wall=400):
+        """Wait until the firmware has finished the control transfer (ctsq=0). The limit is in emulated seconds:
+        early in the boot the firmware acknowledges SET_CONFIGURATION only after a few emulated seconds, and the
+        emulator runs at a few percent of real time then, so a wall-clock limit gave up and sent the next request
+        into a transfer that was still open (the slow, ~140 s power-on)."""
+        t, v0 = time.time(), self._vt_now()
+        while True:
             st = self.hmp("qom-get /machine/usb0 host")
             if re.search(r"ctsq=0", st):
                 return True
+            v = self._vt_now()
+            if time.time() - t > wall or (v is not None and v0 is not None and v - v0 > limit):
+                break
             time.sleep(0.3)
-        log(f"USB: control transfer not finished after {limit} s (vt {self.vt:.1f} s): {st.strip()[:160]}")
+        log(f"USB: control transfer not finished after {limit} emulated s ({time.time() - t:.0f} s): {st.strip()[:160]}")
         return False
 
     def _power_on(self, proc):
@@ -331,11 +354,11 @@ class Radio:
                 for c in ["setup 80 06 0100 0000 0040", "in 0", "status", "setup 00 05 0007 0000 0000",
                           "setup 80 06 0200 0000 00ff", "in 0", "in 0", "in 0", "status", "setup 00 09 0001 0000 0000"]:
                     self._usb(c); time.sleep(0.6)
-                self._ctl_done(30)
+                self._ctl_done(3)
                 for itf in ("0000", "0002"):
                     self._usb(f"setup 21 20 0000 {itf} 0007"); time.sleep(0.6)
-                    self._usb("out 0 00c20100000008"); time.sleep(0.6); self._usb("status"); self._ctl_done(20)
-                    self._usb(f"setup 21 22 0003 {itf} 0000"); time.sleep(0.6); self._ctl_done(20)
+                    self._usb("out 0 00c20100000008"); time.sleep(0.6); self._usb("status"); self._ctl_done(2)
+                    self._usb(f"setup 21 22 0003 {itf} 0000"); time.sleep(0.6); self._ctl_done(2)
                 self.step = "power on (CI-V 18 01)"
                 for _ in range(4):
                     self._usb("out 1 fefea4e01801fd"); time.sleep(3)
