@@ -428,7 +428,8 @@ class Radio:
                     self.phase = "on"
             except (OSError, ValueError, IndexError):
                 pass
-            time.sleep(max(0.05, 0.25 - (time.time() - t)))
+            period = 0.25 if self.lit_since else 1.0            # 4 frames a second once the screen shows something
+            time.sleep(max(0.05, period - (time.time() - t)))
         if self.proc is proc:
             self.phase, self.error = "off", "the emulator stopped (see run/qemu.log in the data folder)"
 
